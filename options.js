@@ -9,12 +9,12 @@ const connectBtn   = document.getElementById('connect');
 // Rules / filters (add these inputs to options.html if you don't have them yet)
 const els = {
   dryRun:        document.getElementById('dryRun'),
-  includeRegex:  document.getElementById('includeRegex'),
-  excludeRegex:  document.getElementById('excludeRegex'),
   dedupeMinutes: document.getElementById('dedupeMinutes'),
   recentLimit:   document.getElementById('recentLimit'),
   saveRules:     document.getElementById('saveRules'),
   rulesSaved:    document.getElementById('rulesSaved'),
+  maxScrolls:    document.getElementById('maxScrolls'),
+  scrollDelay:   document.getElementById('scrollDelay'),
 };
 
 // --- tiny helpers to use storage with promises (works in all MV3 builds) ---
@@ -28,9 +28,11 @@ async function loadAll() {
     dryRun = true,
     dedupeMinutes = 10,
     recentLimit = 200,
+    maxScrolls = 30,
+    scrollDelay = 1200,
   } = await getSync([
     'apiKey','apiSecret','lfmSession',
-    'dryRun','dedupeMinutes','recentLimit'
+    'dryRun','dedupeMinutes','recentLimit','maxScrolls','scrollDelay'
   ]);
 
   // creds
@@ -42,6 +44,8 @@ async function loadAll() {
   if (els.dryRun)        els.dryRun.checked = !!dryRun;
   if (els.dedupeMinutes) els.dedupeMinutes.value = dedupeMinutes;
   if (els.recentLimit)   els.recentLimit.value = recentLimit;
+  if (els.maxScrolls)   els.maxScrolls.value = maxScrolls;
+  if (els.scrollDelay)  els.scrollDelay.value = scrollDelay;
 }
 
 // --- save credentials ---
@@ -59,6 +63,8 @@ els.saveRules?.addEventListener('click', async () => {
     dryRun:        !!els.dryRun?.checked,
     dedupeMinutes: Number(els.dedupeMinutes?.value || 10),
     recentLimit:   Number(els.recentLimit?.value || 200),
+    maxScrolls:   Number(els.maxScrolls?.value || 30),
+    scrollDelay:  Number(els.scrollDelay?.value || 1200),
   });
   if (els.rulesSaved) {
     els.rulesSaved.textContent = 'Saved ✓';

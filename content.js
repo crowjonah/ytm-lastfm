@@ -1,6 +1,8 @@
 /* content.js — cards-only scrape (no dialogs) */
 
 const delay = (ms) => new Promise(r => setTimeout(r, ms));
+const DEFAULT_SCROLL_DELAY = 3000;
+const DEFAULT_MAX_SCROLLS = 30;
 
 /** Robustly find “YouTube Music” activity rows */
 function findCards() {
@@ -93,29 +95,40 @@ function parseCardTimestamp(card) {
 
 
 /** Auto-scroll the page to load all cards */
-async function autoScrollToLoadAllCards({ maxScrolls = 30, scrollDelay = 1200, debug = true } = {}) {
-  let lastCount = 0;
-  let scrolls = 0;
-  while (scrolls < maxScrolls) {
-    const cards = findCards();
-    if (debug) console.debug(`[YT Activity] Scroll #${scrolls+1}: found ${cards.length} cards`);
-    if (cards.length > lastCount) {
-      lastCount = cards.length;
-      window.scrollTo(0, document.body.scrollHeight);
-      await delay(scrollDelay);
-      scrolls++;
-    } else {
-      if (debug) console.debug('[YT Activity] No new cards after scroll, stopping.');
-      break;
+async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scrollDelay = DEFAULT_SCROLL_DELAY, debug = true } = {}) {
+    let lastCount = 0;
+    let scrolls = 0;
+    while (scrolls < maxScrolls) {
+      const cards = findCards();
+      if (debug) console.debug(`[YT Activity] Scroll #${scrolls+1}: found ${cards.length} cards`);
+      if (cards.length > lastCount) {
+        lastCount = cards.length;
+        window.scrollTo(0, document.body.scrollHeight);
+        await delay(scrollDelay);
+        scrolls++;
+      } else {
+        if (debug) console.debug('[YT Activity] No new cards after scroll, stopping.');
+        break;
+      }
     }
-  }
-  window.scrollTo(0, 0); // Return to top
+    window.scrollTo(0, 0); // Return to top
 }
 
 /** Main: harvest visible cards, with auto-scroll */
 async function parsePage(onlyVisible = true, debug = true) {
+  // Load scroll options from Chrome storage
+  const {
+    maxScrolls = DEFAULT_MAX_SCROLLS,
+    scrollDelay = DEFAULT_SCROLL_DELAY
+  } = await new Promise(res => {
+    if (chrome && chrome.storage && chrome.storage.sync) {
+      chrome.storage.sync.get({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY }, res);
+    } else {
+      res({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY });
+    }
+  });
   // Auto-scroll to load all cards first
-  await autoScrollToLoadAllCards({ debug });
+  await autoScrollToLoadAllCards({ maxScrolls, scrollDelay, debug });
   const cards = findCards();
   if (debug) console.debug('[YT Activity] cards found:', cards.length, cards);
 
