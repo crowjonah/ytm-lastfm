@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>Last.fm Settings</title></head>
+  <body>
+    <h3>Last.fm credentials</h3>
+    <label>API Key <input id="apiKey"></label><br/>
+    <label>API Secret <input id="apiSecret"></label><br/>
+    <button id="save">Save</button>
+    <hr>
+    <button id="connect">Connect to Last.fm</button>
+    <p id="status"></p>
+		<hr/>
+		<h2>Scrobble rules</h2>
+
+		<label>
+			<input id="dryRun" type="checkbox" checked />
+			Dry run (preview only)
+		</label>
+		<br/>
+
+		<label title="Keep only entries whose detail text matches this regex (case-insensitive). Leave blank to disable.">
+			Include regex (mobile hint)
+			<input id="includeRegex" type="text" placeholder="android|iphone|ios|youtube music app"/>
+		</label>
+		<br/>
+
+		<label title="Drop entries whose detail text matches this regex (case-insensitive). Good to exclude web/Chrome.">
+			Exclude regex
+			<input id="excludeRegex" type="text" value="chrome|web|mac|windows|linux"/>
+		</label>
+		<br/>
+
+		<label title="Consider two tracks the same if their timestamps are within this many minutes.">
+			De-dupe window (minutes)
+			<input id="dedupeMinutes" type="number" value="10" min="0"/>
+		</label>
+		<br/>
+
+		<label title="How many recent tracks to fetch from Last.fm to de-dupe against.">
+			Recent history to check
+			<input id="recentLimit" type="number" value="200" min="50" max="1000"/>
+		</label>
+
+		<p style="font-size:12px;opacity:.8">
+		Tip: If Google Activity’s row “detail” contains your device string (e.g. “Android”, “iPhone”, etc.), set it in <em>Include regex</em>. The default Exclude regex filters obvious web/desktop clues (“chrome”, “web”, “mac”…).
+		</p>
+
+		<button id="saveRules">Save rules</button>
+		<span id="rulesSaved" style="margin-left:.5rem"></span>
+		<script src="crypto-js.min.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

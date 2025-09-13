@@ -1,0 +1,128 @@
+// background.js — add these helpers
+importScripts('crypto-js.min.js');
+
+const LFM_ROOT = 'https://ws.audioscrobbler.com/2.0/';
+
+async function getCreds() {
+  return new Promise((res) =>
+    chrome.storage.sync.get(['apiKey','apiSecret','lfmSession'], res)
+  );
+}
+
+function md5(s){ return CryptoJS.MD5(s).toString(); } // as you already had
+
+async function fetchRecent(limit = 200) {
+  const { apiKey, lfmSession } = await getCreds();
+  if (!lfmSession?.name || !apiKey) return [];
+
+  const params = new URLSearchParams({
+    method: 'user.getRecentTracks',
+    user: lfmSession.name,
+    api_key: apiKey,
+    limit: String(limit),
+    format: 'json'
+  });
+
+  const r = await fetch(`${LFM_ROOT}?${params.toString()}`);
+  const j = await r.json();
+  const arr = j?.recenttracks?.track || [];
+  // Normalize -> { artist, title, timestamp }
+  return arr
+    .map(t => {
+      const artist = t?.artist?.['#text'] || '';
+      const title  = t?.name || '';
+      const uts    = Number(t?.date?.uts); // not present for “now playing”
+      return (artist && title && Number.isFinite(uts))
+        ? { artist, title, timestamp: uts }
+        : null;
+    })
+    .filter(Boolean);
+}
+
+function buildSig(params, secret) {
+  const filtered = Object.keys(params)
+    .filter(k => k !== 'format')
+    .sort()
+    .map(k => k + params[k])
+    .join('') + secret;
+  return md5(filtered);
+}
+
+async function postScrobbles(batch) {
+  const { apiKey, apiSecret, lfmSession } = await getCreds();
+  if (!lfmSession?.key) throw new Error('Not authed to Last.fm');
+
+  // Build multi-scrobble payload
+  const params = {
+    method: 'track.scrobble',
+    api_key: apiKey,
+    sk: lfmSession.key,
+    format: 'json'
+  };
+  batch.forEach((it, i) => {
+    params[`artist[${i}]`] = it.artist;
+    params[`track[${i}]`]  = it.title;
+    params[`timestamp[${i}]`] = String(it.timestamp);
+  });
+  params.api_sig = buildSig(params, apiSecret);
+
+  const body = new URLSearchParams(params);
+  const r = await fetch(LFM_ROOT, { method: 'POST', body });
+  const j = await r.json();
+  return j;
+}
+
+// Handle popup → background request
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  (async () => {
+    if (msg.type === 'SCROBBLE_BATCH') {
+      try {
+        const incoming = msg.items || [];
+        console.log('[Scrobble] Received SCROBBLE_BATCH:', incoming.length, 'items:', incoming);
+        // Fetch last.fm recent to dedupe
+        const recent = await fetchRecent(400);
+        console.log('[Scrobble] Fetched recent scrobbles:', recent.length, recent);
+        const idx = recent.reduce((m, r) => {
+          const k = `${r.artist.toLowerCase()}|${r.title.toLowerCase()}`;
+          (m[k] ||= []).push(r.timestamp);
+          return m;
+        }, {});
+        const windowSec = 120; // de-dupe window
+
+        const toPost = incoming.filter(it => {
+          const k = `${it.artist.toLowerCase()}|${it.title.toLowerCase()}`;
+          const seen = idx[k];
+          if (!seen) return true;
+          return !seen.some(ts => Math.abs(ts - it.timestamp) <= windowSec);
+        });
+        console.log('[Scrobble] After deduplication, toPost:', toPost.length, toPost);
+
+        if (msg.debug) {
+          console.log('[Scrobble] incoming:', incoming.length,
+                      'recent:', recent.length,
+                      'toPost:', toPost.length);
+          if (!toPost.length) {
+            sendResponse({ ok: true, msg: 'Nothing new to scrobble (all dupes).' });
+            return;
+          }
+        }
+
+        // Dry-run option lives in options page; honor it if you want:
+        const { dryRun } = await new Promise(r => chrome.storage.sync.get({ dryRun: true }, r));
+        if (dryRun) {
+          console.log('[Scrobble] DRY RUN — would post:', toPost.map(i => `${i.artist} - ${i.title} @ ${new Date(i.timestamp * 1000).toISOString()}`));
+          sendResponse({ ok: true, msg: `Preview: ${toPost.length} new plays.` });
+          return;
+        }
+
+        const result = await postScrobbles(toPost);
+        console.log('[Scrobble] POST result:', result);
+        sendResponse({ ok: true, msg: `Scrobbled ${toPost.length} plays.`, result });
+      } catch (e) {
+        console.error('[Scrobble] ERROR:', e);
+        sendResponse({ ok: false, msg: String(e?.message || e) });
+      }
+    }
+  })();
+  return true;
+});
