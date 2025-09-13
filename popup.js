@@ -6,14 +6,11 @@ document.getElementById('scan').onclick = async () => {
     return;
   }
 
-  const onlyVisible = document.getElementById('onlyVisible').checked;
-
   let scraped;
   try {
     // ensureFilter makes the content script set the search box to “YouTube Music”
     scraped = await chrome.tabs.sendMessage(tab.id, {
       type: 'SCRAPE',
-      onlyVisible,
       debug: true,
       ensureFilter: true,
     });

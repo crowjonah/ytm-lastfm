@@ -134,10 +134,6 @@ async function parsePage(onlyVisible = true, debug = true) {
 
   const items = [];
   for (const card of cards) {
-    if (onlyVisible) {
-      const r = card.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > window.innerHeight) continue;
-    }
     const { title, artist } = extractTitleArtist(card);
     const timestamp = parseCardTimestamp(card);
 
@@ -171,8 +167,8 @@ function setSearchFilter(filterText = 'YouTube Music') {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg.type === 'SCRAPE') {
-      const items = await parsePage(!!msg.onlyVisible, !!msg.debug);
-			console.log('[YT Activity] items parsed:', items);
+      const items = await parsePage(undefined, !!msg.debug);
+      console.log('[YT Activity] items parsed:', items);
       sendResponse({ ok: true, items });
     } else if (msg.type === 'SET_FILTER') {
       setSearchFilter(msg.filterText || 'YouTube Music');
