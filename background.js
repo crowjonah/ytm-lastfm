@@ -115,9 +115,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
 
-        const result = await postScrobbles(toPost);
-        console.log('[Scrobble] POST result:', result);
-        sendResponse({ ok: true, msg: `Scrobbled ${toPost.length} plays.`, result });
+        // Chunk to batches of 50
+        const chunkSize = 50;
+        let allResults = [];
+        for (let i = 0; i < toPost.length; i += chunkSize) {
+          const chunk = toPost.slice(i, i + chunkSize);
+          const result = await postScrobbles(chunk);
+          allResults.push(result);
+          console.log(`[Scrobble] POST result for chunk ${i/chunkSize+1}:`, result);
+        }
+        sendResponse({ ok: true, msg: `Scrobbled ${toPost.length} plays in ${Math.ceil(toPost.length/chunkSize)} batches.`, results: allResults });
       } catch (e) {
         console.error('[Scrobble] ERROR:', e);
         sendResponse({ ok: false, msg: String(e?.message || e) });
