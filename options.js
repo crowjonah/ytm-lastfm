@@ -26,13 +26,11 @@ async function loadAll() {
   const {
     apiKey = '', apiSecret = '', lfmSession,
     dryRun = true,
-    includeRegex = '',
-    excludeRegex = 'chrome|web|mac|windows|linux',
     dedupeMinutes = 10,
     recentLimit = 200,
   } = await getSync([
     'apiKey','apiSecret','lfmSession',
-    'dryRun','includeRegex','excludeRegex','dedupeMinutes','recentLimit'
+    'dryRun','dedupeMinutes','recentLimit'
   ]);
 
   // creds
@@ -42,8 +40,6 @@ async function loadAll() {
 
   // rules
   if (els.dryRun)        els.dryRun.checked = !!dryRun;
-  if (els.includeRegex)  els.includeRegex.value = includeRegex;
-  if (els.excludeRegex)  els.excludeRegex.value = excludeRegex;
   if (els.dedupeMinutes) els.dedupeMinutes.value = dedupeMinutes;
   if (els.recentLimit)   els.recentLimit.value = recentLimit;
 }
@@ -61,8 +57,6 @@ saveCredsBtn?.addEventListener('click', async () => {
 els.saveRules?.addEventListener('click', async () => {
   await setSync({
     dryRun:        !!els.dryRun?.checked,
-    includeRegex:  (els.includeRegex?.value || '').trim(),
-    excludeRegex:  (els.excludeRegex?.value || '').trim(),
     dedupeMinutes: Number(els.dedupeMinutes?.value || 10),
     recentLimit:   Number(els.recentLimit?.value || 200),
   });
