@@ -79,8 +79,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       try {
         const incoming = msg.items || [];
         console.log('[Scrobble] Received SCROBBLE_BATCH:', incoming.length, 'items:', incoming);
-        // Fetch last.fm recent to dedupe
-        const recent = await fetchRecent(400);
+  // Fetch recentLimit from storage, default 200
+  const { recentLimit = 200 } = await new Promise(r => chrome.storage.sync.get({ recentLimit: 200 }, r));
+  // Fetch last.fm recent to dedupe
+  const recent = await fetchRecent(recentLimit);
         console.log('[Scrobble] Fetched recent scrobbles:', recent.length, recent);
         const idx = recent.reduce((m, r) => {
           const k = `${r.artist.toLowerCase()}|${r.title.toLowerCase()}`;
