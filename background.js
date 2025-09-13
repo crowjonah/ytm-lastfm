@@ -2,6 +2,8 @@
 importScripts('crypto-js.min.js');
 
 const LFM_ROOT = 'https://ws.audioscrobbler.com/2.0/';
+const RECENT_FETCH_LIMIT = 200; // how many recent to fetch for dedupe
+const DEDUPE_WINDOW_MINUTES = 2; // de-dupe window in minutes
 
 async function getCreds() {
   return new Promise((res) =>
@@ -11,7 +13,7 @@ async function getCreds() {
 
 function md5(s){ return CryptoJS.MD5(s).toString(); } // as you already had
 
-async function fetchRecent(limit = 200) {
+async function fetchRecent(limit = RECENT_FETCH_LIMIT) {
   const { apiKey, lfmSession } = await getCreds();
   if (!lfmSession?.name || !apiKey) return [];
 
@@ -79,8 +81,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       try {
         const incoming = msg.items || [];
         console.log('[Scrobble] Received SCROBBLE_BATCH:', incoming.length, 'items:', incoming);
-  // Fetch recentLimit from storage, default 200
-  const { recentLimit = 200 } = await new Promise(r => chrome.storage.sync.get({ recentLimit: 200 }, r));
+  // Fetch recentLimit and dedupeMinutes from storage
+  const {
+		recentLimit = RECENT_FETCH_LIMIT,
+		dedupeMinutes = DEDUPE_WINDOW_MINUTES,
+	 } = await new Promise(r => chrome.storage.sync.get({
+		recentLimit: RECENT_FETCH_LIMIT,
+		dedupeMinutes: DEDUPE_WINDOW_MINUTES
+	}, r));
   // Fetch last.fm recent to dedupe
   const recent = await fetchRecent(recentLimit);
         console.log('[Scrobble] Fetched recent scrobbles:', recent.length, recent);
@@ -89,7 +97,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           (m[k] ||= []).push(r.timestamp);
           return m;
         }, {});
-        const windowSec = 120; // de-dupe window
+  const windowSec = dedupeMinutes * 60; // de-dupe window
 
         const toPost = incoming.filter(it => {
           const k = `${it.artist.toLowerCase()}|${it.title.toLowerCase()}`;
