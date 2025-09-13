@@ -1,31 +1,58 @@
-document.getElementById('scan').onclick = async () => {
+
+const scanBtn = document.getElementById('scan');
+const cancelBtn = document.getElementById('cancel');
+const resultEl = document.getElementById('result');
+let scanning = false;
+let currentTabId = null;
+
+scanBtn.onclick = async () => {
+  if (scanning) return;
+  scanBtn.disabled = true;
+  cancelBtn.disabled = false;
+  resultEl.textContent = 'Scanning...';
+  scanning = true;
+
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  currentTabId = tab?.id;
 
   if (!tab || !/^https:\/\/myactivity\.google\.com/.test(tab.url || '')) {
-    alert('Open Google My Activity filtered to “YouTube Music” first.');
+    // Open base My Activity page
+    chrome.tabs.create({ url: 'https://myactivity.google.com/myactivity' }, (newTab) => {
+      setTimeout(() => {
+        chrome.tabs.sendMessage(newTab.id, { type: 'SET_FILTER', filterText: 'YouTube Music' });
+      }, 1200);
+    });
+    resultEl.textContent =
+      'Opened Google My Activity in a new tab and set filter to "YouTube Music". Please run the scan there.';
+    scanBtn.disabled = false;
+    cancelBtn.disabled = true;
+    scanning = false;
     return;
   }
 
   let scraped;
   try {
-    // ensureFilter makes the content script set the search box to “YouTube Music”
     scraped = await chrome.tabs.sendMessage(tab.id, {
       type: 'SCRAPE',
       debug: true,
       ensureFilter: true,
     });
   } catch (e) {
-    // Happens if the page wasn’t reloaded after installing/reloading the extension
     alert('Could not communicate with the page. Try reloading the My Activity tab, then run again.');
+    scanBtn.disabled = false;
+    cancelBtn.disabled = true;
+    scanning = false;
     return;
   }
 
-  // Support both shapes: either an array, or {itemsCount, items}
   const items = scraped?.items ?? (Array.isArray(scraped) ? scraped : []);
   const count = scraped?.itemsCount ?? items.length ?? 0;
 
   if (!count) {
     alert('No items found on this page. Check the tab’s DevTools console for debug output.');
+    scanBtn.disabled = false;
+    cancelBtn.disabled = true;
+    scanning = false;
     return;
   }
 
@@ -35,6 +62,17 @@ document.getElementById('scan').onclick = async () => {
     debug: true,
   });
 
-  document.getElementById('result').textContent =
-    res?.msg || `Processed ${count} item(s).`;
+  resultEl.textContent = res?.msg || `Processed ${count} item(s).`;
+  scanBtn.disabled = false;
+  cancelBtn.disabled = true;
+  scanning = false;
+};
+
+cancelBtn.onclick = async () => {
+  if (!scanning || !currentTabId) return;
+  chrome.tabs.sendMessage(currentTabId, { type: 'CANCEL_SCAN' });
+  resultEl.textContent = 'Scan cancelled.';
+  scanBtn.disabled = false;
+  cancelBtn.disabled = true;
+  scanning = false;
 };

@@ -1,3 +1,5 @@
+// Scan cancellation state
+let scanCancelled = false;
 /* content.js — cards-only scrape (no dialogs) */
 
 const delay = (ms) => new Promise(r => setTimeout(r, ms));
@@ -96,22 +98,27 @@ function parseCardTimestamp(card) {
 
 /** Auto-scroll the page to load all cards */
 async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scrollDelay = DEFAULT_SCROLL_DELAY, debug = true } = {}) {
-    let lastCount = 0;
-    let scrolls = 0;
-    while (scrolls < maxScrolls) {
-      const cards = findCards();
-      if (debug) console.debug(`[YT Activity] Scroll #${scrolls+1}: found ${cards.length} cards`);
-      if (cards.length > lastCount) {
-        lastCount = cards.length;
-        window.scrollTo(0, document.body.scrollHeight);
-        await delay(scrollDelay);
-        scrolls++;
-      } else {
-        if (debug) console.debug('[YT Activity] No new cards after scroll, stopping.');
-        break;
-      }
+  let lastCount = 0;
+  let scrolls = 0;
+  scanCancelled = false;
+  while (scrolls < maxScrolls) {
+    if (scanCancelled) {
+      if (debug) console.debug('[YT Activity] Scan cancelled during autoScroll.');
+      break;
     }
-    window.scrollTo(0, 0); // Return to top
+    const cards = findCards();
+    if (debug) console.debug(`[YT Activity] Scroll #${scrolls+1}: found ${cards.length} cards`);
+    if (cards.length > lastCount) {
+      lastCount = cards.length;
+      window.scrollTo(0, document.body.scrollHeight);
+      await delay(scrollDelay);
+      scrolls++;
+    } else {
+      if (debug) console.debug('[YT Activity] No new cards after scroll, stopping.');
+      break;
+    }
+  }
+  window.scrollTo(0, 0); // Return to top
 }
 
 /** Main: harvest visible cards, with auto-scroll */
@@ -128,12 +135,21 @@ async function parsePage(onlyVisible = true, debug = true) {
     }
   });
   // Auto-scroll to load all cards first
+  scanCancelled = false;
   await autoScrollToLoadAllCards({ maxScrolls, scrollDelay, debug });
+  if (scanCancelled) {
+    if (debug) console.debug('[YT Activity] Scan cancelled during parsePage.');
+    return [];
+  }
   const cards = findCards();
   if (debug) console.debug('[YT Activity] cards found:', cards.length, cards);
 
   const items = [];
   for (const card of cards) {
+    if (scanCancelled) {
+      if (debug) console.debug('[YT Activity] Scan cancelled during card parse.');
+      break;
+    }
     const { title, artist } = extractTitleArtist(card);
     const timestamp = parseCardTimestamp(card);
 
@@ -167,11 +183,15 @@ function setSearchFilter(filterText = 'YouTube Music') {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg.type === 'SCRAPE') {
+      scanCancelled = false;
       const items = await parsePage(undefined, !!msg.debug);
       console.log('[YT Activity] items parsed:', items);
       sendResponse({ ok: true, items });
     } else if (msg.type === 'SET_FILTER') {
       setSearchFilter(msg.filterText || 'YouTube Music');
+      sendResponse({ ok: true });
+    } else if (msg.type === 'CANCEL_SCAN') {
+      scanCancelled = true;
       sendResponse({ ok: true });
     }
   })();
