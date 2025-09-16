@@ -87,10 +87,11 @@ function parseCardTimestamp(card) {
   if (ampm === 'PM' && hh < 12) hh += 12;
   if (ampm === 'AM' && hh === 12) hh = 0;
 
-  // Build UTC timestamp
-  const ts = Date.UTC(year, month, day, hh, mm, 0, 0) / 1000;
+  // Build local Date, then get UTC timestamp
+  const localDate = new Date(year, month, day, hh, mm, 0, 0); // local time
+  const ts = localDate.getTime() / 1000; // UTC epoch seconds
   if (window.DEBUG_YTM_SCRAPER) {
-    console.log('[YT Activity] Using data-date:', dateStr, 'and time:', `${hh}:${mm} ${ampm}`,'for card:', card.innerText?.slice(0,120), '-> timestamp:', ts);
+    console.log('[YT Activity] Using data-date:', dateStr, 'and time:', `${hh}:${mm} ${ampm}`,'for card:', card.innerText?.slice(0,120), '-> timestamp:', ts, 'local:', localDate.toString());
   }
   return Number.isFinite(ts) ? ts : 0;
 }
