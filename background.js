@@ -1,9 +1,23 @@
+// --- Web Scrobbler-inspired sanitization for deduplication ---
+function sanitizeTrackInfo({ artist, title }) {
+  // Remove ' - Topic' from artist
+  let a = (artist || '').replace(/\s*-\s*Topic$/i, '').trim();
+  let t = (title || '').trim();
+  // Remove extra whitespace, normalize dashes
+  a = a.replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ');
+  t = t.replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ');
+  // Remove trailing/leading punctuation
+  a = a.replace(/^[\s\-:–—•·]+|[\s\-:–—•·]+$/g, '');
+  t = t.replace(/^[\s\-:–—•·]+|[\s\-:–—•·]+$/g, '');
+  // Lowercase for dedupe
+  return { artist: a.toLowerCase(), title: t.toLowerCase() };
+}
 // background.js — add these helpers
 importScripts('crypto-js.min.js');
 
 const LFM_ROOT = 'https://ws.audioscrobbler.com/2.0/';
 const RECENT_FETCH_LIMIT = 200; // how many recent to fetch for dedupe
-const DEDUPE_WINDOW_MINUTES = 2; // de-dupe window in minutes
+const DEDUPE_WINDOW_MINUTES = 5; // de-dupe window in minutes (default, can be overridden in options)
 
 async function getCreds() {
   return new Promise((res) =>
@@ -93,14 +107,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const recent = await fetchRecent(recentLimit);
         console.log('[Scrobble] Fetched recent scrobbles:', recent.length, recent);
         const idx = recent.reduce((m, r) => {
-          const k = `${r.artist.toLowerCase()}|${r.title.toLowerCase()}`;
+          const { artist, title } = sanitizeTrackInfo(r);
+          const k = `${artist}|${title}`;
           (m[k] ||= []).push(r.timestamp);
           return m;
         }, {});
   const windowSec = dedupeMinutes * 60; // de-dupe window
 
         const toPost = incoming.filter(it => {
-          const k = `${it.artist.toLowerCase()}|${it.title.toLowerCase()}`;
+          const { artist, title } = sanitizeTrackInfo(it);
+          const k = `${artist}|${title}`;
           const seen = idx[k];
           if (!seen) return true;
           return !seen.some(ts => Math.abs(ts - it.timestamp) <= windowSec);
@@ -118,7 +134,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
 
         // Dry-run option lives in options page; honor it if you want:
-        const { dryRun } = await new Promise(r => chrome.storage.sync.get({ dryRun: true }, r));
+        let { dryRun } = await new Promise(r => chrome.storage.sync.get({ dryRun: true }, r));
+        dryRun = !!dryRun; // coerce to boolean
+        console.log('[Scrobble] dryRun value:', dryRun, 'type:', typeof dryRun);
         if (dryRun) {
           console.log('[Scrobble] DRY RUN — would post:', toPost.map(i => `${i.artist} - ${i.title} @ ${new Date(i.timestamp * 1000).toISOString()}`));
           sendResponse({ ok: true, msg: `Preview: ${toPost.length} new plays.` });
