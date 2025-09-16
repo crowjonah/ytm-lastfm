@@ -1,3 +1,30 @@
+// --- Simple Levenshtein distance for fuzzy matching ---
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const v0 = Array(b.length + 1).fill(0);
+  const v1 = Array(b.length + 1).fill(0);
+  for (let i = 0; i <= b.length; i++) v0[i] = i;
+  for (let i = 0; i < a.length; i++) {
+    v1[0] = i + 1;
+    for (let j = 0; j < b.length; j++) {
+      const cost = a[i] === b[j] ? 0 : 1;
+      v1[j + 1] = Math.min(v1[j] + 1, v0[j + 1] + 1, v0[j] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) v0[j] = v1[j];
+  }
+  return v1[b.length];
+}
+
+// --- Fuzzy match for artist/title ---
+function fuzzyMatch(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.includes(b) || b.includes(a)) return true;
+  if (levenshtein(a, b) <= 2) return true;
+  return false;
+}
 // --- Web Scrobbler-inspired sanitization for deduplication ---
 function sanitizeTrackInfo({ artist, title }) {
   // Remove ' - Topic' from artist
@@ -115,11 +142,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const windowSec = dedupeMinutes * 60; // de-dupe window
 
         const toPost = incoming.filter(it => {
-          const { artist, title } = sanitizeTrackInfo(it);
-          const k = `${artist}|${title}`;
-          const seen = idx[k];
-          if (!seen) return true;
-          return !seen.some(ts => Math.abs(ts - it.timestamp) <= windowSec);
+          const normIt = sanitizeTrackInfo(it);
+          // Fuzzy match against all recent scrobbles
+          let found = false;
+          for (const [k, timestamps] of Object.entries(idx)) {
+            const [recentArtist, recentTitle] = k.split('|');
+            if (
+              fuzzyMatch(normIt.artist, recentArtist) &&
+              fuzzyMatch(normIt.title, recentTitle)
+            ) {
+              if (timestamps.some(ts => Math.abs(ts - it.timestamp) <= windowSec)) {
+                found = true;
+                break;
+              }
+            }
+          }
+          return !found;
         });
         console.log('[Scrobble] After deduplication, toPost:', toPost.length, toPost);
 
