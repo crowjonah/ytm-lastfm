@@ -118,6 +118,239 @@ async function postScrobbles(batch) {
 // Handle popup → background request
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
+    // Handle on-demand fetch of video metadata (watch page) for noisy My Activity cards
+    if (msg.type === 'FETCH_VIDEO_METADATA') {
+      try {
+        const url = msg.url;
+        // extract a canonical video id (v= or youtu.be or /shorts/)
+        const vid = (function(u){
+          try {
+            const parsed = new URL(u, 'https://www.youtube.com');
+            // v= param
+            const v = parsed.searchParams.get('v');
+            if (v) return v;
+            // youtu.be short url
+            if (/youtu\.be\//i.test(u)) {
+              const m = u.match(/youtu\.be\/([A-Za-z0-9_-]{6,})/i);
+              if (m) return m[1];
+            }
+            // /shorts/ID
+            const m2 = parsed.pathname.match(/\/shorts\/([A-Za-z0-9_-]{6,})/);
+            if (m2) return m2[1];
+            return null;
+          } catch(e){ return null; }
+        })(url);
+
+        // Helper to build canonical watch URL (avoid music. subdomain for consistent HTML + CORS)
+        function canonicalWatchUrl(videoId, originalUrl) {
+          if (!videoId) return originalUrl || url;
+          return `https://www.youtube.com/watch?v=${videoId}`;
+        }
+
+        let primaryFetchUrl = url;
+        if (/^https:\/\/music\.youtube\.com\//i.test(url) && vid) {
+          primaryFetchUrl = canonicalWatchUrl(vid, url);
+          console.debug('[VideoMeta] Using canonical watch URL instead of music subdomain:', primaryFetchUrl);
+        }
+
+        const storageKey = vid ? `videoMeta:${vid}` : `videoMeta:url:${url}`;
+        const cached = await new Promise(r => chrome.storage.local.get([storageKey], r));
+        const now = Date.now();
+        if (cached && cached[storageKey]) {
+          const rec = cached[storageKey];
+          // TTL 7 days
+          if (rec._fetchedAt && (now - rec._fetchedAt) < 7 * 24 * 3600 * 1000) {
+            sendResponse({ ok: true, meta: rec.meta, source: 'cache' });
+            return;
+          }
+        }
+
+        // Fetch the watch page HTML (with fallback if needed)
+        let html;
+        let fetchTried = [];
+        async function tryFetch(u) {
+          fetchTried.push(u);
+          const r = await fetch(u, { credentials: 'omit' });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.text();
+        }
+        try {
+          html = await tryFetch(primaryFetchUrl);
+        } catch (e) {
+          // Fallback: if first attempt was music.* or shorts, map to canonical
+          if (vid) {
+            const fallback = canonicalWatchUrl(vid, primaryFetchUrl);
+            if (fallback !== primaryFetchUrl) {
+              console.debug('[VideoMeta] Primary fetch failed, attempting fallback:', fallback, 'error:', e.message);
+              try {
+                html = await tryFetch(fallback);
+              } catch (e2) {
+                console.warn('[VideoMeta] Fallback fetch also failed:', e2.message, 'attempts:', fetchTried);
+                throw e2; // propagate
+              }
+            } else {
+              throw e; // nothing else to try
+            }
+          } else {
+            throw e; // no video id for fallback
+          }
+        }
+
+  let meta = null;
+  const refineLog = [];
+  const refineStats = { genericChannel:false, tried:0, accepted:false };
+
+        // 1) ytInitialPlayerResponse
+        try {
+          const ytrMatch = html.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\})\s*;/s);
+          if (ytrMatch) {
+            const ytr = JSON.parse(ytrMatch[1]);
+            const vd = ytr.videoDetails || {};
+            const micro = ytr.microformat && ytr.microformat.playerMicroformatRenderer ? ytr.microformat.playerMicroformatRenderer : {};
+            const title = vd.title || micro.title || '';
+            const author = vd.author || micro.ownerChannelName || '';
+            const shortDesc = Array.isArray(vd.shortDescription) ? vd.shortDescription.join('\n') : (vd.shortDescription || '');
+            meta = { title: String(title).trim(), artist: String(author || '').trim(), source: 'ytInitialPlayerResponse' };
+            // Generic channel detection & salvage of left side before '- Topic'
+            function isGenericChannelName(name){
+              if(!name) return true;
+              const n = name.toLowerCase().trim();
+              if(n === 'release' || n === 'topic' || n === 'various artists') return true;
+              return false;
+            }
+            const topicMatch = meta.artist.match(/^(.*)\s*-\s*Topic$/i);
+            if(topicMatch){
+              const left = topicMatch[1].trim();
+              if(left && !isGenericChannelName(left)){
+                meta.realArtist = left;
+                refineLog.push('channelLeftSalvage:'+left);
+                refineStats.accepted = true;
+              } else {
+                refineStats.genericChannel = true;
+              }
+            } else if(isGenericChannelName(meta.artist)) {
+              refineStats.genericChannel = true;
+            }
+            // Attempt deeper refinement if still generic or not yet accepted
+            const generic = /^(release|various artists|topic)$/i;
+            function deriveRealArtistFromText(txt) {
+              if (!txt) return null;
+              const lines = txt.split(/\r|\n/).map(s=>s.trim()).filter(Boolean).slice(0,25);
+              for(const line of lines){
+                refineStats.tried++;
+                // 1) Pattern: ARTIST – TITLE or TITLE – ARTIST (we try to identify which side matches existing meta.title)
+                const delimMatch = line.match(/^(.{2,150}?)\s[-–—·•|]\s(.{2,150})$/);
+                if(delimMatch){
+                  const a = delimMatch[1].trim();
+                  const b = delimMatch[2].trim();
+                  const mt = meta.title.toLowerCase();
+                  if(b.toLowerCase() === mt){
+                    if(!isGenericChannelName(a.toLowerCase())){refineLog.push('delimLineArtistLeft:'+line);return a;}
+                  } else if(a.toLowerCase() === mt){
+                    if(!isGenericChannelName(b.toLowerCase())){refineLog.push('delimLineArtistRight:'+line);return b;}
+                  }
+                }
+                // 2) "TITLE by ARTIST" pattern
+                const byMatch = line.match(/^(.{2,150}?)\s+by\s+(.{2,120})$/i);
+                if(byMatch){
+                  const t = byMatch[1].trim();
+                  const a2 = byMatch[2].trim();
+                  if(t.toLowerCase() === meta.title.toLowerCase() && !isGenericChannelName(a2.toLowerCase())){refineLog.push('byPattern:'+line);return a2;}
+                }
+                // 3) Provided to YouTube block: look for phrase and previous line as title, next line as artist
+                if(/Provided to YouTube by/i.test(line)){
+                  const idx = lines.indexOf(line);
+                  const prev = lines[idx-1];
+                  const next = lines[idx+1];
+                  if(prev && prev.toLowerCase() === meta.title.toLowerCase() && next && !isGenericChannelName(next.toLowerCase())){refineLog.push('providedBlockNext:'+next);return next;}
+                }
+              }
+              return null; // no match
+            }
+            if (!meta.realArtist && meta && (generic.test(meta.artist) || refineStats.genericChannel)) {
+              const refined = deriveRealArtistFromText(shortDesc) || deriveRealArtistFromText(micro.description || '');
+              if (refined && !generic.test(refined)) {
+                meta.realArtist = refined.trim();
+                refineLog.push('refinedFromDesc:'+meta.realArtist);
+                refineStats.accepted = true;
+                console.debug('[VideoMeta] Refined real artist from description:', meta.realArtist, 'orig:', meta.artist, 'vid:', vid);
+              } else {
+                refineLog.push('noRefinement');
+              }
+            }
+          }
+        } catch (e) { /* ignore parse errors */ }
+
+        // 2) JSON-LD
+        if (!meta) {
+          const ldMatches = Array.from(html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi));
+          for (const m of ldMatches) {
+            try {
+              const obj = JSON.parse(m[1]);
+              if (obj['@type'] === 'MusicRecording' || obj['@type'] === 'MusicVideo') {
+                const title = obj.name || obj.headline || '';
+                const artist = (obj.byArtist && (obj.byArtist.name || obj.byArtist)) || (obj.author && (obj.author.name || obj.author)) || '';
+                if (title || artist) { meta = { title: String(title).trim(), artist: String(artist).trim(), source: 'json-ld' }; break; }
+              }
+              if (!meta && obj.name && obj.author) {
+                const title = obj.name; const artist = obj.author.name || obj.author;
+                meta = { title: String(title).trim(), artist: String(artist).trim(), source: 'json-ld' };
+                break;
+              }
+            } catch (e) { /* ignore */ }
+          }
+        }
+
+        // 3) OG tags fallback
+        if (!meta || (meta && meta.artist && /^(release|topic)$/i.test(meta.artist) && !meta.realArtist)) {
+          const ogTitle = (html.match(/<meta[^>]+property=["']og:title["'][^>]*content=["']([^"']+)["']/i) || [])[1];
+          const ogDesc = (html.match(/<meta[^>]+property=["']og:description["'][^>]*content=["']([^"']+)["']/i) || [])[1];
+          if (ogTitle) {
+            // try split on ' - '
+            const parts = ogTitle.split(' - ').map(s => s.trim()).filter(Boolean);
+            if (parts.length >= 2) {
+              // Heuristic: if left is shorter than right, assume title-artist flip; otherwise Artist - Title
+              if (parts[0].length > parts[1].length) {
+                meta = { artist: parts[0], title: parts.slice(1).join(' - '), source: 'og' };
+              } else {
+                meta = { title: parts[0], artist: parts.slice(1).join(' - '), source: 'og' };
+              }
+            } else {
+              meta = { title: ogTitle.trim(), artist: '', source: 'og' };
+            }
+          } else if (ogDesc) {
+            meta = { title: ogDesc.trim(), artist: '', source: 'og-desc' };
+          }
+          // If still generic artist, attempt refinement from og:description text
+          if (meta && meta.artist && /^(release|topic)$/i.test(meta.artist) && ogDesc && !meta.realArtist) {
+            const ogLines = ogDesc.split(/\n|\r/).map(s=>s.trim()).filter(Boolean);
+            const candidate = ogLines.find(l => /\bby\b/i.test(l));
+            if (candidate) {
+              const m = candidate.match(/\bby\b\s+([^|,]{2,100})/i);
+              if (m) {
+                const candArtist = m[1].trim();
+                if (!/topic/i.test(candArtist)) {
+                  meta.realArtist = candArtist;
+                  console.debug('[VideoMeta] Refined real artist from og:description line:', candArtist, 'vid:', vid);
+                  refineLog.push('ogDescByLine:'+candArtist);
+                  refineStats.accepted = true;
+                }
+              }
+            }
+          }
+        }
+
+        // Save to cache
+  if(meta){ meta._refineLog = refineLog; meta._refineStats = refineStats; }
+  await new Promise(r => chrome.storage.local.set({ [storageKey]: { _fetchedAt: now, meta } }, r));
+  sendResponse({ ok: true, meta, source: 'fetch' });
+        return;
+      } catch (e) {
+        console.warn('[VideoMeta] fetch error', e);
+        sendResponse({ ok: false, msg: String(e?.message || e) });
+        return;
+      }
+    }
     if (msg.type === 'SCROBBLE_BATCH') {
       try {
         const incoming = msg.items || [];

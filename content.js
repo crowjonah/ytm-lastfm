@@ -19,43 +19,127 @@ function findCards() {
   return Array.from(new Set(cands));
 }
 
-/** Extract title + artist from the visible card text/links */
+// --- Artist quality helpers (shared between extraction + post-metadata cleanup) ---
+const ARTIST_BLACKLIST = new Set([
+  'release','topic','release - topic','youtube','youtube music','details','unknown','official music video'
+]);
+const norm = s => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+function isArtistBlacklisted(s) {
+  if (!s) return true;
+  const n = norm(s);
+  if (!n) return true;
+  if (ARTIST_BLACKLIST.has(n)) return true;
+  if (/^(release|topic|official|music|audio|vevo)$/i.test(n)) return true;
+  if (n.length <= 2) return true; // very short / noise
+  return false;
+}
+function cleanArtist(a) {
+  return (a || '').replace(/\s*-\s*Topic$/i, '').trim();
+}
+function salvageTopicChannel(a){
+  if(!a) return '';
+  const m = a.match(/^(.*)\s*-\s*Topic$/i);
+  if(m){
+    const left = m[1].trim();
+    if(left && !isArtistBlacklisted(left) && left.toLowerCase() !== 'release') return left; // salvage
+  }
+  return '';
+}
+
+/** Extract title + artist from the visible card text/links (card-only heuristics) */
 function extractTitleArtist(card) {
   let title = '';
   let artist = '';
+  let channelText = '';
 
-  // Common: “Watched <a>Title</a>”
+  // Common pattern: “Watched <a>Title</a>” preceding the title anchor
   const watched = Array.from(card.querySelectorAll('div,span'))
     .find(el => /\bWatched\b/i.test(el.textContent || ''));
   const titleA = watched?.querySelector('a');
   if (titleA) title = (titleA.textContent || '').trim();
 
-  // Next link is usually artist/channel (“Something – Topic”)
+  // First non-details anchor differing from title often is channel/artist
   if (!artist) {
     const links = Array.from(card.querySelectorAll('a'));
     const pick = links.find(a => {
-      const t = (a.textContent || '').trim().toLowerCase();
-      return t && t !== (title || '').toLowerCase() && t !== 'details';
+      const t = (a.textContent || '').trim();
+      if (!t) return false;
+      const tl = t.toLowerCase();
+      return tl !== (title || '').toLowerCase() && tl !== 'details';
     });
-    if (pick) artist = (pick.textContent || '').trim();
+    if (pick) {
+      channelText = pick.textContent || '';
+      artist = channelText.trim();
+    }
   }
-  // Clean up artist: remove ' - Topic' or similar suffix
-  artist = artist.replace(/\s*-\s*Topic$/i, '').trim();
+  artist = cleanArtist(artist);
 
-  // Text fallback like “Title · Artist” or “Title - Artist”
-  if (!title || !artist) {
-    const text = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
-    const line = text.find(l => /·|•|-/.test(l)) || '';
-    if (line) {
-      const sep = line.includes('·') ? '·' : (line.includes('•') ? '•' : '-');
-      const [a, b] = line.split(sep).map(s => s.trim());
-      if (a && b) {
-        if (!title) title = a;
-        if (!artist) artist = b;
+  // Prefer explicit channel/user links if current artist is missing/blacklisted
+  if (!artist || isArtistBlacklisted(artist)) {
+    const links = Array.from(card.querySelectorAll('a[href]'));
+    const channelLink = links.find(a => /\/(channel|c|user)\//i.test(a.getAttribute('href') || '')
+      && (a.textContent || '').trim()
+      && norm(a.textContent) !== norm(title));
+    if (channelLink) {
+      channelText = channelLink.textContent || channelText;
+      artist = cleanArtist(channelLink.textContent || '');
+    }
+  }
+
+  // If still missing/blacklisted, scan text lines for a plausible artist line
+  if (!artist || isArtistBlacklisted(artist)) {
+    const lines = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+    for (const ln of lines) {
+      if (/Watched/i.test(ln)) continue;
+      if (/Details/i.test(ln)) continue;
+      if (/\d{1,2}:\d{2}/.test(ln)) continue; // time code
+      if (/ago$/.test(ln)) continue; // relative time
+      const cleaned = ln.replace(/\s+[-·•]\s+.*/, '').trim();
+      if (!cleaned) continue;
+      if (!title || norm(cleaned) !== norm(title)) {
+        if (/[a-zA-Z]/.test(cleaned) && cleaned.length > 2) {
+          artist = cleanArtist(cleaned);
+          break;
+        }
       }
     }
   }
+
+  // Fallback pattern: a line with a separator that might be Title - Artist or Title · Artist
+  if ((!title || !artist) && card.innerText) {
+    const textLines = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const line = textLines.find(l => /·|•|-/.test(l)) || '';
+    if (line) {
+      const sep = line.includes('·') ? '·' : (line.includes('•') ? '•' : '-');
+      const parts = line.split(sep).map(s => s.trim()).filter(Boolean);
+      if (parts.length === 2) {
+        const [a, b] = parts;
+        if (!title) title = a;
+        if (!artist) artist = cleanArtist(b);
+      }
+    }
+  }
+
+  // Salvage artist from channel naming pattern “Artist - Topic” if that yields something non-generic
+  if ((!artist || isArtistBlacklisted(artist)) && channelText) {
+    const salv = salvageTopicChannel(channelText);
+    if (salv) artist = salv;
+  }
+
+  if (isArtistBlacklisted(artist) || norm(artist) === norm(title)) artist = '';
   return { title, artist };
+}
+
+// Ask background to fetch video metadata for a given URL (returns {title, artist} or null)
+function fetchVideoMetadataFromBg(url) {
+  return new Promise(res => {
+    try {
+      chrome.runtime.sendMessage({ type: 'FETCH_VIDEO_METADATA', url }, (resp) => {
+        if (!resp || !resp.ok) return res(null);
+        return res(resp.meta || null);
+      });
+    } catch (e) { res(null); }
+  });
 }
 
 /** Parse a timestamp that appears on the card line (Today/Yesterday/Date at HH:MM [AM/PM]) */
@@ -146,12 +230,71 @@ async function parsePage(onlyVisible = true, debug = true) {
   if (debug) console.debug('[YT Activity] cards found:', cards.length, cards);
 
   const items = [];
+  let metaFetches = 0;
+  let metaImproved = 0;
+  // Added counters + skip diagnostics (ensure they exist after earlier refactors)
+  let kept = 0;
+  let skipNoArtist = 0;
+  let skipNoTitle = 0;
+  let skipNoTimestamp = 0;
+  const skippedSamples = [];
   for (const card of cards) {
     if (scanCancelled) {
       if (debug) console.debug('[YT Activity] Scan cancelled during card parse.');
       break;
     }
-    const { title, artist } = extractTitleArtist(card);
+  const { title, artist } = extractTitleArtist(card);
+    let finalTitle = title;
+    let finalArtist = artist;
+  let lastMeta = null; // track last fetched metadata for skip diagnostics
+    // If artist is missing or looks bad, try fetching video page metadata
+    if (!finalArtist || isArtistBlacklisted(finalArtist)) {
+      // find link to watch page
+      const a = card.querySelector('a[href]');
+      const href = a ? a.href : null;
+      if (href) {
+        // ask bg for parsed metadata, with an internal timeout
+        const metaPromise = fetchVideoMetadataFromBg(href);
+        const meta = await Promise.race([
+          metaPromise,
+          new Promise(r => setTimeout(() => r(null), 2500))
+        ]);
+        if (meta && (meta.artist || meta.title)) {
+          metaFetches++;
+          lastMeta = meta;
+          if (!finalTitle && meta.title) finalTitle = meta.title;
+          if (meta.realArtist && (!finalArtist || isArtistBlacklisted(finalArtist))) {
+            if (debug) console.debug('[YT Activity] Using refined realArtist from metadata:', meta.realArtist);
+            finalArtist = meta.realArtist;
+          } else if (meta.artist) {
+            finalArtist = meta.artist;
+          }
+          // Re-sanitize artist after metadata fetch
+          const before = finalArtist;
+          finalArtist = cleanArtist(finalArtist);
+          if (isArtistBlacklisted(finalArtist) || norm(finalArtist) === norm(finalTitle)) finalArtist = '';
+          if (debug) console.debug('[YT Activity] Metadata fetch result:', meta, 'href:', href, 'after clean artist=', finalArtist || '(cleared)');
+          if (before && finalArtist && norm(before) !== norm(finalArtist)) metaImproved++;
+        }
+      }
+    }
+          // Secondary heuristic: derive artist from common "Artist - Title" patterns if still missing/blacklisted
+          if ((!finalArtist || isArtistBlacklisted(finalArtist)) && finalTitle) {
+            // Pattern: "Artist - Track" or "Artist – Track" where current title actually contains a separator and maybe the card scraped only part
+            const sepMatch = finalTitle.match(/^(.*?)\s[-–—:]\s(.{3,})$/);
+            if (sepMatch) {
+              const candidateArtist = cleanArtist(sepMatch[1]);
+              const candidateTitle = sepMatch[2].trim();
+              if (candidateArtist && !isArtistBlacklisted(candidateArtist) && candidateTitle.length > 2 && candidateTitle.length < 300) {
+                if (debug) console.debug('[YT Activity] Heuristic artist-from-title applied:', { beforeTitle: finalTitle, newArtist: candidateArtist, newTitle: candidateTitle });
+                // Only overwrite if we previously lacked an artist or it was blacklisted
+                finalArtist = candidateArtist;
+                // If what we thought was title actually included artist, replace with the right-hand side
+                finalTitle = candidateTitle;
+              }
+            }
+            // Pattern: "Title (feat. Artist)" does not help for main artist generally; skip.
+          }
     const timestamp = parseCardTimestamp(card);
 
     if (debug) {
@@ -160,11 +303,25 @@ async function parsePage(onlyVisible = true, debug = true) {
       });
     }
 
-    if (title && artist && timestamp) {
-      items.push({ title, artist, timestamp });
+    const preview = (card.innerText || '').slice(0, 180).replace(/\s+/g,' ').trim();
+    if (finalTitle && finalArtist && timestamp) {
+      items.push({ title: finalTitle, artist: finalArtist, timestamp });
+      kept++;
+    } else if (debug) {
+      let reason = '';
+      if (!finalTitle) { reason = 'no-title'; skipNoTitle++; }
+      else if (!finalArtist) { reason = 'no-artist'; skipNoArtist++; }
+      else if (!timestamp) { reason = 'no-timestamp'; skipNoTimestamp++; }
+      else { reason = 'unknown-skip'; }
+      if (skippedSamples.length < 12) {
+        skippedSamples.push({ reason, title: finalTitle, artist: finalArtist, rawTitle: title, rawArtist: artist, meta: lastMeta, timestamp, preview });
+      }
+      console.debug('[YT Activity] SKIP', reason, { finalTitle, finalArtist, rawTitle: title, rawArtist: artist, timestamp, meta: lastMeta, preview });
     }
   }
-
+  if (debug) console.debug('[YT Activity] Parsed items count:', items.length, 'metadata fetches:', metaFetches, 'improved artists:', metaImproved,
+    'skips:', { noArtist: skipNoArtist, noTitle: skipNoTitle, noTimestamp: skipNoTimestamp });
+  if (debug && skippedSamples.length) console.debug('[YT Activity] Skipped sample details:', skippedSamples);
   return items;
 }
 

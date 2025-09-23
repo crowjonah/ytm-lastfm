@@ -7,7 +7,9 @@
   "host_permissions": [
     "https://myactivity.google.com/*",
     "https://www.last.fm/*",
-    "https://ws.audioscrobbler.com/*"
+    "https://ws.audioscrobbler.com/*",
+    "https://www.youtube.com/*",
+    "https://music.youtube.com/*"
   ],
   "action": {
     "default_title": "Scrobble this page",
