@@ -24,11 +24,18 @@
 			</label>
 			<br/>
 
-			<label title="How many recent tracks to fetch from Last.fm to de-dupe against.">
-				Recent history to check
-				<input id="recentLimit" type="number" value="200" min="50" max="1000"/>
-			</label>
-			<br/>
+
+      <label title="Only scrape cards & de-dupe plays within this recent time window.">
+        Recency window
+        <input id="recencyValue" type="number" value="14" min="0" style="width:4rem" />
+        <select id="recencyUnit">
+          <option value="hours">hours</option>
+          <option value="days" selected>days</option>
+          <option value="weeks">weeks</option>
+          <option value="months">months</option>
+        </select>
+      </label>
+      <br/>
 
 			<label title="How many times to auto-scroll the activity page (higher = loads more cards, but slower)">
 				Max scrolls

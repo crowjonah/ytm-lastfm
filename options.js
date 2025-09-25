@@ -10,16 +10,28 @@ const connectBtn   = document.getElementById('connect');
 const els = {
   dryRun:        document.getElementById('dryRun'),
   dedupeMinutes: document.getElementById('dedupeMinutes'),
-  recentLimit:   document.getElementById('recentLimit'),
   saveRules:     document.getElementById('saveRules'),
   rulesSaved:    document.getElementById('rulesSaved'),
   maxScrolls:    document.getElementById('maxScrolls'),
   scrollDelay:   document.getElementById('scrollDelay'),
+  recencyValue:  document.getElementById('recencyValue'),
+  recencyUnit:   document.getElementById('recencyUnit'),
 };
 
 // --- tiny helpers to use storage with promises (works in all MV3 builds) ---
 const getSync = (keys) => new Promise(res => chrome.storage.sync.get(keys, res));
 const setSync = (obj)  => new Promise(res => chrome.storage.sync.set(obj, res));
+
+function recencyMinutes(value, unit){
+  value = Number(value)||0;
+  switch(unit){
+    case 'hours': return value * 60;
+    case 'days': return value * 1440; // 24*60
+    case 'weeks': return value * 10080; // 7*24*60
+    case 'months': return value * 43200; // 30*24*60 approx
+    default: return value; // treat as minutes already
+  }
+}
 
 // --- load UI from storage on open ---
 async function loadAll() {
@@ -27,13 +39,34 @@ async function loadAll() {
     apiKey = '', apiSecret = '', lfmSession,
     dryRun = true,
     dedupeMinutes = 10,
-    recentLimit = 200,
     maxScrolls = 30,
     scrollDelay = 1200,
+    recencyWindowMinutes = 14*1440, // legacy / fallback total minutes
+    recencyValue: storedRecencyValue,
+    recencyUnit: storedRecencyUnit
   } = await getSync([
     'apiKey','apiSecret','lfmSession',
-    'dryRun','dedupeMinutes','recentLimit','maxScrolls','scrollDelay'
+    'dryRun','dedupeMinutes','maxScrolls','scrollDelay','recencyWindowMinutes','recencyValue','recencyUnit'
   ]);
+
+  // Derive display value/unit. If new granular fields missing (first upgrade), infer from minutes.
+  let recencyValue = storedRecencyValue;
+  let recencyUnit = storedRecencyUnit;
+  if ((recencyValue == null || recencyUnit == null) && recencyWindowMinutes) {
+    // Prefer days if >= 1 day, else hours.
+    if (recencyWindowMinutes % 1440 === 0) {
+      recencyUnit = 'days';
+      recencyValue = recencyWindowMinutes / 1440;
+    } else if (recencyWindowMinutes % 60 === 0) {
+      recencyUnit = 'hours';
+      recencyValue = recencyWindowMinutes / 60;
+    } else {
+      recencyUnit = 'hours';
+      recencyValue = Math.round(recencyWindowMinutes / 60);
+    }
+  }
+  if (recencyValue == null) recencyValue = 14;
+  if (!recencyUnit) recencyUnit = 'days';
 
   // creds
   apiKeyEl.value = apiKey;
@@ -43,9 +76,10 @@ async function loadAll() {
   // rules
   if (els.dryRun)        els.dryRun.checked = !!dryRun;
   if (els.dedupeMinutes) els.dedupeMinutes.value = dedupeMinutes;
-  if (els.recentLimit)   els.recentLimit.value = recentLimit;
   if (els.maxScrolls)   els.maxScrolls.value = maxScrolls;
   if (els.scrollDelay)  els.scrollDelay.value = scrollDelay;
+  if (els.recencyValue) els.recencyValue.value = recencyValue;
+  if (els.recencyUnit)  els.recencyUnit.value = recencyUnit;
 }
 
 // --- save credentials ---
@@ -59,12 +93,17 @@ saveCredsBtn?.addEventListener('click', async () => {
 
 // --- save rules ---
 els.saveRules?.addEventListener('click', async () => {
+  const rv = Number(els.recencyValue?.value || 0);
+  const ru = els.recencyUnit?.value || 'days';
+  const minutes = recencyMinutes(rv, ru);
   await setSync({
     dryRun:        !!els.dryRun?.checked,
     dedupeMinutes: Number(els.dedupeMinutes?.value || 10),
-    recentLimit:   Number(els.recentLimit?.value || 200),
     maxScrolls:   Number(els.maxScrolls?.value || 30),
     scrollDelay:  Number(els.scrollDelay?.value || 1200),
+    recencyWindowMinutes: minutes,
+    recencyValue: rv,
+    recencyUnit: ru,
   });
   if (els.rulesSaved) {
     els.rulesSaved.textContent = 'Saved ✓';

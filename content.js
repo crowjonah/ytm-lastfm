@@ -5,6 +5,8 @@ let scanCancelled = false;
 const delay = (ms) => new Promise(r => setTimeout(r, ms));
 const DEFAULT_SCROLL_DELAY = 3000;
 const DEFAULT_MAX_SCROLLS = 30;
+// Default recency window: 14 days (in minutes)
+const DEFAULT_RECENCY_WINDOW_MINUTES = 14 * 24 * 60;
 
 /** Robustly find “YouTube Music” activity rows */
 function findCards() {
@@ -211,12 +213,13 @@ async function parsePage(onlyVisible = true, debug = true) {
   // Load scroll options from Chrome storage
   const {
     maxScrolls = DEFAULT_MAX_SCROLLS,
-    scrollDelay = DEFAULT_SCROLL_DELAY
+    scrollDelay = DEFAULT_SCROLL_DELAY,
+    recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES
   } = await new Promise(res => {
     if (chrome && chrome.storage && chrome.storage.sync) {
-      chrome.storage.sync.get({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY }, res);
+      chrome.storage.sync.get({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY, recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES }, res);
     } else {
-      res({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY });
+      res({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY, recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES });
     }
   });
   // Auto-scroll to load all cards first
@@ -238,15 +241,17 @@ async function parsePage(onlyVisible = true, debug = true) {
   let skipNoTitle = 0;
   let skipNoTimestamp = 0;
   const skippedSamples = [];
+  const nowSec = Date.now()/1000;
+  const oldestAllowed = nowSec - recencyWindowMinutes * 60; // convert minutes to seconds
   for (const card of cards) {
     if (scanCancelled) {
       if (debug) console.debug('[YT Activity] Scan cancelled during card parse.');
       break;
     }
-  const { title, artist } = extractTitleArtist(card);
+    const { title, artist } = extractTitleArtist(card);
     let finalTitle = title;
     let finalArtist = artist;
-  let lastMeta = null; // track last fetched metadata for skip diagnostics
+    let lastMeta = null; // track last fetched metadata for skip diagnostics
     // If artist is missing or looks bad, try fetching video page metadata
     if (!finalArtist || isArtistBlacklisted(finalArtist)) {
       // find link to watch page
@@ -320,7 +325,7 @@ async function parsePage(onlyVisible = true, debug = true) {
     }
   }
   if (debug) console.debug('[YT Activity] Parsed items count:', items.length, 'metadata fetches:', metaFetches, 'improved artists:', metaImproved,
-    'skips:', { noArtist: skipNoArtist, noTitle: skipNoTitle, noTimestamp: skipNoTimestamp });
+    'skips:', { noArtist: skipNoArtist, noTitle: skipNoTitle, noTimestamp: skipNoTimestamp }, 'recencyWindowMinutes:', recencyWindowMinutes);
   if (debug && skippedSamples.length) console.debug('[YT Activity] Skipped sample details:', skippedSamples);
   return items;
 }
