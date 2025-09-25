@@ -12,8 +12,6 @@ const els = {
   dedupeMinutes: document.getElementById('dedupeMinutes'),
   saveRules:     document.getElementById('saveRules'),
   rulesSaved:    document.getElementById('rulesSaved'),
-  maxScrolls:    document.getElementById('maxScrolls'),
-  scrollDelay:   document.getElementById('scrollDelay'),
   recencyValue:  document.getElementById('recencyValue'),
   recencyUnit:   document.getElementById('recencyUnit'),
 };
@@ -39,14 +37,12 @@ async function loadAll() {
     apiKey = '', apiSecret = '', lfmSession,
     dryRun = true,
     dedupeMinutes = 10,
-    maxScrolls = 30,
-    scrollDelay = 1200,
     recencyWindowMinutes = 14*1440, // legacy / fallback total minutes
     recencyValue: storedRecencyValue,
     recencyUnit: storedRecencyUnit
   } = await getSync([
     'apiKey','apiSecret','lfmSession',
-    'dryRun','dedupeMinutes','maxScrolls','scrollDelay','recencyWindowMinutes','recencyValue','recencyUnit'
+    'dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit'
   ]);
 
   // Derive display value/unit. If new granular fields missing (first upgrade), infer from minutes.
@@ -76,8 +72,6 @@ async function loadAll() {
   // rules
   if (els.dryRun)        els.dryRun.checked = !!dryRun;
   if (els.dedupeMinutes) els.dedupeMinutes.value = dedupeMinutes;
-  if (els.maxScrolls)   els.maxScrolls.value = maxScrolls;
-  if (els.scrollDelay)  els.scrollDelay.value = scrollDelay;
   if (els.recencyValue) els.recencyValue.value = recencyValue;
   if (els.recencyUnit)  els.recencyUnit.value = recencyUnit;
 }
@@ -99,8 +93,6 @@ els.saveRules?.addEventListener('click', async () => {
   await setSync({
     dryRun:        !!els.dryRun?.checked,
     dedupeMinutes: Number(els.dedupeMinutes?.value || 10),
-    maxScrolls:   Number(els.maxScrolls?.value || 30),
-    scrollDelay:  Number(els.scrollDelay?.value || 1200),
     recencyWindowMinutes: minutes,
     recencyValue: rv,
     recencyUnit: ru,

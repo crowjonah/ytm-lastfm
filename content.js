@@ -3,8 +3,8 @@ let scanCancelled = false;
 /* content.js — cards-only scrape (no dialogs) */
 
 const delay = (ms) => new Promise(r => setTimeout(r, ms));
-const DEFAULT_SCROLL_DELAY = 3000;
-const DEFAULT_MAX_SCROLLS = 30;
+const DEFAULT_SCROLL_DELAY = 3000; // fixed (no longer user-configurable)
+const DEFAULT_MAX_SCROLLS = 60; // reasonable upper bound to load enough cards
 // Default recency window: 14 days (in minutes)
 const DEFAULT_RECENCY_WINDOW_MINUTES = 14 * 24 * 60;
 
@@ -183,48 +183,59 @@ function parseCardTimestamp(card) {
 }
 
 
-/** Auto-scroll the page to load all cards */
-async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scrollDelay = DEFAULT_SCROLL_DELAY, debug = true } = {}) {
+/** Auto-scroll the page to load all cards (adaptive: stop when oldest card < oldestAllowedSec) */
+async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scrollDelay = DEFAULT_SCROLL_DELAY, debug = true, oldestAllowedSec = 0 } = {}) {
   let lastCount = 0;
   let scrolls = 0;
   scanCancelled = false;
+  let oldestSeen = Infinity;
   while (scrolls < maxScrolls) {
     if (scanCancelled) {
       if (debug) console.debug('[YT Activity] Scan cancelled during autoScroll.');
       break;
     }
     const cards = findCards();
-    if (debug) console.debug(`[YT Activity] Scroll #${scrolls+1}: found ${cards.length} cards`);
+    // compute min timestamp among currently visible cards (approx order newest->older vertically)
+    let newestBatchOldestTs = Infinity;
+    for (const c of cards.slice(-40)) { // sample last 40 for speed
+      const ts = parseCardTimestamp(c);
+      if (ts && ts < newestBatchOldestTs) newestBatchOldestTs = ts;
+    }
+    if (newestBatchOldestTs < oldestSeen) oldestSeen = newestBatchOldestTs;
+    if (debug) console.debug(`[YT Activity] Scroll #${scrolls+1}: cards=${cards.length} oldestSeenTs=${oldestSeen} oldestAllowedSec=${oldestAllowedSec}`);
+    // Stop early if we have at least one card and the oldest we can see is already older than window
+    if (cards.length && oldestAllowedSec && oldestSeen !== Infinity && oldestSeen < oldestAllowedSec) {
+      if (debug) console.debug('[YT Activity] Adaptive stop: oldestSeen below oldestAllowedSec.');
+      break;
+    }
     if (cards.length > lastCount) {
       lastCount = cards.length;
       window.scrollTo(0, document.body.scrollHeight);
       await delay(scrollDelay);
       scrolls++;
-    } else {
-      if (debug) console.debug('[YT Activity] No new cards after scroll, stopping.');
-      break;
+      continue;
     }
+    if (debug) console.debug('[YT Activity] No new cards after scroll, stopping.');
+    break;
   }
   window.scrollTo(0, 0); // Return to top
 }
 
 /** Main: harvest visible cards, with auto-scroll */
 async function parsePage(onlyVisible = true, debug = true) {
-  // Load scroll options from Chrome storage
-  const {
-    maxScrolls = DEFAULT_MAX_SCROLLS,
-    scrollDelay = DEFAULT_SCROLL_DELAY,
-    recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES
-  } = await new Promise(res => {
-    if (chrome && chrome.storage && chrome.storage.sync) {
-      chrome.storage.sync.get({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY, recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES }, res);
+  // Only recencyWindowMinutes is configurable now
+  const { recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES } = await new Promise(res => {
+    if (chrome?.storage?.sync) {
+      chrome.storage.sync.get({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES }, res);
     } else {
-      res({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY, recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES });
+      res({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES });
     }
   });
-  // Auto-scroll to load all cards first
+  // Determine oldest allowed timestamp before scrolling so auto-scroll can stop early
+  let nowSec = Date.now()/1000;
+  const oldestAllowed = nowSec - recencyWindowMinutes * 60;
   scanCancelled = false;
-  await autoScrollToLoadAllCards({ maxScrolls, scrollDelay, debug });
+  await autoScrollToLoadAllCards({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY, debug, oldestAllowedSec: oldestAllowed });
   if (scanCancelled) {
     if (debug) console.debug('[YT Activity] Scan cancelled during parsePage.');
     return [];
@@ -241,8 +252,8 @@ async function parsePage(onlyVisible = true, debug = true) {
   let skipNoTitle = 0;
   let skipNoTimestamp = 0;
   const skippedSamples = [];
-  const nowSec = Date.now()/1000;
-  const oldestAllowed = nowSec - recencyWindowMinutes * 60; // convert minutes to seconds
+  // refresh nowSec (cheap) before iterating; oldestAllowed already defined
+  nowSec = Date.now()/1000;
   for (const card of cards) {
     if (scanCancelled) {
       if (debug) console.debug('[YT Activity] Scan cancelled during card parse.');
@@ -325,7 +336,8 @@ async function parsePage(onlyVisible = true, debug = true) {
     }
   }
   if (debug) console.debug('[YT Activity] Parsed items count:', items.length, 'metadata fetches:', metaFetches, 'improved artists:', metaImproved,
-    'skips:', { noArtist: skipNoArtist, noTitle: skipNoTitle, noTimestamp: skipNoTimestamp }, 'recencyWindowMinutes:', recencyWindowMinutes);
+    'skips:', { noArtist: skipNoArtist, noTitle: skipNoTitle, noTimestamp: skipNoTimestamp }, 'recencyWindowMinutes:', recencyWindowMinutes,
+    'maxScrollsUsed:', DEFAULT_MAX_SCROLLS, 'scrollDelayMs:', DEFAULT_SCROLL_DELAY);
   if (debug && skippedSamples.length) console.debug('[YT Activity] Skipped sample details:', skippedSamples);
   return items;
 }
