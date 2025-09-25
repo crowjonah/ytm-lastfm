@@ -189,8 +189,10 @@ async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scro
   let scrolls = 0;
   scanCancelled = false;
   let oldestSeen = Infinity;
+  let earlyStopReason = '';
   while (scrolls < maxScrolls) {
     if (scanCancelled) {
+      earlyStopReason = 'cancelled';
       if (debug) console.debug('[YT Activity] Scan cancelled during autoScroll.');
       break;
     }
@@ -205,6 +207,7 @@ async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scro
     if (debug) console.debug(`[YT Activity] Scroll #${scrolls+1}: cards=${cards.length} oldestSeenTs=${oldestSeen} oldestAllowedSec=${oldestAllowedSec}`);
     // Stop early if we have at least one card and the oldest we can see is already older than window
     if (cards.length && oldestAllowedSec && oldestSeen !== Infinity && oldestSeen < oldestAllowedSec) {
+      earlyStopReason = 'oldestExceeded';
       if (debug) console.debug('[YT Activity] Adaptive stop: oldestSeen below oldestAllowedSec.');
       break;
     }
@@ -215,10 +218,13 @@ async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scro
       scrolls++;
       continue;
     }
+    earlyStopReason = 'noNewCards';
     if (debug) console.debug('[YT Activity] No new cards after scroll, stopping.');
     break;
   }
+  if (!earlyStopReason && scrolls >= maxScrolls) earlyStopReason = 'capReached';
   window.scrollTo(0, 0); // Return to top
+  return { scrollsPerformed: scrolls, oldestSeen, oldestAllowedSec, earlyStopReason, scrollDelayMs: scrollDelay, scrollCap: maxScrolls };
 }
 
 /** Main: harvest visible cards, with auto-scroll */
@@ -235,7 +241,7 @@ async function parsePage(onlyVisible = true, debug = true) {
   let nowSec = Date.now()/1000;
   const oldestAllowed = nowSec - recencyWindowMinutes * 60;
   scanCancelled = false;
-  await autoScrollToLoadAllCards({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY, debug, oldestAllowedSec: oldestAllowed });
+  const scrollStats = await autoScrollToLoadAllCards({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY, debug, oldestAllowedSec: oldestAllowed });
   if (scanCancelled) {
     if (debug) console.debug('[YT Activity] Scan cancelled during parsePage.');
     return [];
@@ -335,9 +341,12 @@ async function parsePage(onlyVisible = true, debug = true) {
       console.debug('[YT Activity] SKIP', reason, { finalTitle, finalArtist, rawTitle: title, rawArtist: artist, timestamp, meta: lastMeta, preview });
     }
   }
-  if (debug) console.debug('[YT Activity] Parsed items count:', items.length, 'metadata fetches:', metaFetches, 'improved artists:', metaImproved,
-    'skips:', { noArtist: skipNoArtist, noTitle: skipNoTitle, noTimestamp: skipNoTimestamp }, 'recencyWindowMinutes:', recencyWindowMinutes,
-    'maxScrollsUsed:', DEFAULT_MAX_SCROLLS, 'scrollDelayMs:', DEFAULT_SCROLL_DELAY);
+  if (debug) console.debug('[YT Activity] Parsed items count:', items.length,
+    'metadata fetches:', metaFetches,
+    'improved artists:', metaImproved,
+    'skips:', { noArtist: skipNoArtist, noTitle: skipNoTitle, noTimestamp: skipNoTimestamp },
+    'recencyWindowMinutes:', recencyWindowMinutes,
+    'scrollStats:', scrollStats);
   if (debug && skippedSamples.length) console.debug('[YT Activity] Skipped sample details:', skippedSamples);
   return items;
 }
