@@ -108,6 +108,8 @@ async function postScrobbles(batch) {
     params[`artist[${i}]`] = it.artist;
     params[`track[${i}]`]  = it.title;
     params[`timestamp[${i}]`] = String(it.timestamp);
+    if (it.album) params[`album[${i}]`] = it.album;
+    if (it.albumArtist) params[`albumArtist[${i}]`] = it.albumArtist;
   });
   params.api_sig = buildSig(params, apiSecret);
 
@@ -332,6 +334,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 refineLog.push('noRefinement');
               }
             }
+
+            // Derive album from description/microformat if present
+            if (!meta.album) {
+              const descText = [shortDesc, micro.description || ''].join('\n');
+              // Patterns: "Album • NAME" or "Album: NAME" or "Album – NAME"
+              const mAlb = descText.match(/\bAlbum\s*[•:\-–—]\s*([^\n\r]{2,120})/i);
+              if (mAlb) {
+                meta.album = mAlb[1].trim();
+                refineLog.push('albumFromDesc:'+meta.album);
+              }
+            }
           }
         } catch (e) { /* ignore parse errors */ }
         // 2) JSON-LD (now also if meta exists but still generic w/out realArtist)
@@ -350,12 +363,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               if (obj['@type'] === 'MusicRecording' || obj['@type'] === 'MusicVideo') {
                 const title = obj.name || obj.headline || '';
                 const artist = (obj.byArtist && (obj.byArtist.name || obj.byArtist)) || (obj.author && (obj.author.name || obj.author)) || '';
+                const album = (obj.inAlbum && (obj.inAlbum.name || obj.inAlbum)) || (obj.partOfAlbum && (obj.partOfAlbum.name || obj.partOfAlbum)) || '';
                 if (title || artist) {
                   if (!meta) meta = { title: String(title).trim(), artist: String(artist).trim(), source: 'json-ld' };
                   else if (isGenericArtist(meta.artist) && artist) {
                     meta.realArtist = String(artist).trim();
                     refineLog.push('jsonLdRefine:'+meta.realArtist+':'+passLabel);
                     refineStats.accepted = true;
+                  }
+                  if (album && !meta.album) {
+                    meta.album = String(album).trim();
+                    refineLog.push('jsonLdAlbum:'+meta.album+':'+passLabel);
                   }
                   break;
                 }

@@ -268,6 +268,7 @@ async function parsePage(onlyVisible = true, debug = true) {
     const { title, artist } = extractTitleArtist(card);
     let finalTitle = title;
     let finalArtist = artist;
+    let finalAlbum = '';
     let lastMeta = null; // track last fetched metadata for skip diagnostics
     // If artist is missing or looks bad, try fetching video page metadata
     if (!finalArtist || isArtistBlacklisted(finalArtist)) {
@@ -290,6 +291,9 @@ async function parsePage(onlyVisible = true, debug = true) {
             finalArtist = meta.realArtist;
           } else if (meta.artist) {
             finalArtist = meta.artist;
+          }
+          if (!finalAlbum && meta.album) {
+            finalAlbum = meta.album;
           }
           // Re-sanitize artist after metadata fetch
           const before = finalArtist;
@@ -326,8 +330,22 @@ async function parsePage(onlyVisible = true, debug = true) {
     }
 
     const preview = (card.innerText || '').slice(0, 180).replace(/\s+/g,' ').trim();
+    // If we have title+artist, try a quick metadata fetch to enrich album if missing
+    if (finalTitle && finalArtist && !finalAlbum) {
+      const a = card.querySelector('a[href]');
+      const href = a ? a.href : null;
+      if (href) {
+        const meta = await Promise.race([
+          fetchVideoMetadataFromBg(href),
+          new Promise(r => setTimeout(() => r(null), 1200))
+        ]);
+        if (meta && meta.album && !finalAlbum) finalAlbum = meta.album;
+      }
+    }
+
     if (finalTitle && finalArtist && timestamp) {
-      items.push({ title: finalTitle, artist: finalArtist, timestamp });
+      const albumArtist = finalArtist; // default to main artist
+      items.push({ title: finalTitle, artist: finalArtist, timestamp, album: finalAlbum || undefined, albumArtist });
       kept++;
     } else if (debug) {
       let reason = '';
@@ -336,7 +354,7 @@ async function parsePage(onlyVisible = true, debug = true) {
       else if (!timestamp) { reason = 'no-timestamp'; skipNoTimestamp++; }
       else { reason = 'unknown-skip'; }
       if (skippedSamples.length < 12) {
-        skippedSamples.push({ reason, title: finalTitle, artist: finalArtist, rawTitle: title, rawArtist: artist, meta: lastMeta, timestamp, preview });
+        skippedSamples.push({ reason, title: finalTitle, artist: finalArtist, album: finalAlbum, rawTitle: title, rawArtist: artist, meta: lastMeta, timestamp, preview });
       }
       console.debug('[YT Activity] SKIP', reason, { finalTitle, finalArtist, rawTitle: title, rawArtist: artist, timestamp, meta: lastMeta, preview });
     }
