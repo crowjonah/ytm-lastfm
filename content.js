@@ -7,6 +7,9 @@ const DEFAULT_SCROLL_DELAY = 3000; // fixed (no longer user-configurable)
 const DEFAULT_MAX_SCROLLS = 60; // reasonable upper bound to load enough cards
 // Default recency window: 14 days (in minutes)
 const DEFAULT_RECENCY_WINDOW_MINUTES = 14 * 24 * 60;
+// Performance caps to avoid too many background fetches per page
+const DEFAULT_MAX_META_FETCHES = 12; // limit artist/title repair fetches
+const DEFAULT_MAX_ALBUM_ENRICH = 8;  // limit album-only enrichment fetches
 
 /** Robustly find “YouTube Music” activity rows */
 function findCards() {
@@ -230,11 +233,11 @@ async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scro
 /** Main: harvest visible cards, with auto-scroll */
 async function parsePage(onlyVisible = true, debug = true) {
   // Only recencyWindowMinutes is configurable now
-  const { recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES } = await new Promise(res => {
+  const { recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment = true, maxMetaFetches = DEFAULT_MAX_META_FETCHES, maxAlbumEnrich = DEFAULT_MAX_ALBUM_ENRICH } = await new Promise(res => {
     if (chrome?.storage?.sync) {
-      chrome.storage.sync.get({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES }, res);
+      chrome.storage.sync.get({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment: true, maxMetaFetches: DEFAULT_MAX_META_FETCHES, maxAlbumEnrich: DEFAULT_MAX_ALBUM_ENRICH }, res);
     } else {
-      res({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES });
+      res({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment: true, maxMetaFetches: DEFAULT_MAX_META_FETCHES, maxAlbumEnrich: DEFAULT_MAX_ALBUM_ENRICH });
     }
   });
   // Determine oldest allowed timestamp before scrolling so auto-scroll can stop early
@@ -252,6 +255,7 @@ async function parsePage(onlyVisible = true, debug = true) {
   const items = [];
   let metaFetches = 0;
   let metaImproved = 0;
+  let albumEnrichFetches = 0;
   // Added counters + skip diagnostics (ensure they exist after earlier refactors)
   let kept = 0;
   let skipNoArtist = 0;
@@ -271,7 +275,7 @@ async function parsePage(onlyVisible = true, debug = true) {
     let finalAlbum = '';
     let lastMeta = null; // track last fetched metadata for skip diagnostics
     // If artist is missing or looks bad, try fetching video page metadata
-    if (!finalArtist || isArtistBlacklisted(finalArtist)) {
+    if ((!finalArtist || isArtistBlacklisted(finalArtist)) && metaFetches < maxMetaFetches) {
       // find link to watch page
       const a = card.querySelector('a[href]');
       const href = a ? a.href : null;
@@ -280,7 +284,7 @@ async function parsePage(onlyVisible = true, debug = true) {
         const metaPromise = fetchVideoMetadataFromBg(href);
         const meta = await Promise.race([
           metaPromise,
-          new Promise(r => setTimeout(() => r(null), 2500))
+          new Promise(r => setTimeout(() => r(null), 800))
         ]);
         if (meta && (meta.artist || meta.title)) {
           metaFetches++;
@@ -331,15 +335,15 @@ async function parsePage(onlyVisible = true, debug = true) {
 
     const preview = (card.innerText || '').slice(0, 180).replace(/\s+/g,' ').trim();
     // If we have title+artist, try a quick metadata fetch to enrich album if missing
-    if (finalTitle && finalArtist && !finalAlbum) {
+    if (enableAlbumEnrichment && finalTitle && finalArtist && !finalAlbum && albumEnrichFetches < maxAlbumEnrich) {
       const a = card.querySelector('a[href]');
       const href = a ? a.href : null;
       if (href) {
         const meta = await Promise.race([
           fetchVideoMetadataFromBg(href),
-          new Promise(r => setTimeout(() => r(null), 1200))
+          new Promise(r => setTimeout(() => r(null), 700))
         ]);
-        if (meta && meta.album && !finalAlbum) finalAlbum = meta.album;
+        if (meta && meta.album && !finalAlbum) { finalAlbum = meta.album; albumEnrichFetches++; }
       }
     }
 
@@ -361,6 +365,7 @@ async function parsePage(onlyVisible = true, debug = true) {
   }
   if (debug) console.debug('[YT Activity] Parsed items count:', items.length,
     'metadata fetches:', metaFetches,
+    'album enrich fetches:', albumEnrichFetches,
     'improved artists:', metaImproved,
     'skips:', { noArtist: skipNoArtist, noTitle: skipNoTitle, noTimestamp: skipNoTimestamp },
     'recencyWindowMinutes:', recencyWindowMinutes,
