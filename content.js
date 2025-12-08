@@ -404,3 +404,65 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   })();
   return true;
 });
+
+// --- Last.fm library duplicate highlighter ---
+(function(){
+  try {
+    const href = location.href;
+    if (!/https:\/\/www\.last\.fm\/user\/[^/]+\/library/i.test(href)) return;
+    // Pull the last preview batch (dry-run) and highlight matching rows in the library.
+    chrome.storage.local.get(['lastPreviewBatch'], ({ lastPreviewBatch }) => {
+      const items = lastPreviewBatch?.items || [];
+      if (!Array.isArray(items) || !items.length) return;
+      const toNorm = (s)=> (s||'').toLowerCase().replace(/\s+/g,' ').trim();
+      const fuzzy = (a,b)=>{
+        if(!a||!b) return false; a=toNorm(a); b=toNorm(b);
+        if(a===b) return true; if(a.includes(b)||b.includes(a)) return true;
+        return false;
+      };
+      const byDay = items.reduce((m,it)=>{ const d=new Date(it.timestamp*1000); const y=d.getUTCFullYear(); const mo=String(d.getUTCMonth()+1).padStart(2,'0'); const da=String(d.getUTCDate()).padStart(2,'0'); const key=`${y}-${mo}-${da}`; (m[key] ||= []).push(it); return m; },{});
+      const rows = Array.from(document.querySelectorAll('tr.chartlist-row'));
+      rows.forEach(row => {
+        const artistEl = row.querySelector('td.chartlist-artist a, td.chartlist-artist');
+        const titleEl  = row.querySelector('td.chartlist-name a, td.chartlist-name');
+        const timeEl   = row.querySelector('td.chartlist-timestamp, td.chartlist-date');
+        const artist = (artistEl?.textContent||'').trim();
+        const title  = (titleEl?.textContent||'').trim();
+        const dateTxt = (timeEl?.textContent||'').trim();
+        // Parse a day key from the date text (e.g., "5 Dec 9:18am" -> YYYY-MM-DD via row header date)
+        // We fallback to the page's from/to query when available.
+        let dayKey = null;
+        const mUrl = location.search.match(/(?:\?|&)from=(\d{4}-\d{2}-\d{2}).*?(?:&|$)/);
+        const mUrl2 = location.search.match(/(?:\?|&)to=(\d{4}-\d{2}-\d{2}).*?(?:&|$)/);
+        if (mUrl && mUrl[1]) dayKey = mUrl[1];
+        // If only single-day view, to= equals from; we still use from.
+        // If no query bounds, try to extract the table header date
+        if (!dayKey) {
+          const header = document.querySelector('.page-section .page-section-title, h2, h3');
+          const ht = (header?.textContent||'').trim();
+          const dm = ht.match(/(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})/);
+          if (dm) {
+            const y = dm[3];
+            const monMap = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
+            const mon = monMap[dm[2]] || null;
+            const dd = String(dm[1]).padStart(2,'0');
+            if (mon) dayKey = `${y}-${mon}-${dd}`;
+          }
+        }
+        const candidates = dayKey ? (byDay[dayKey]||[]) : items;
+        const match = candidates.find(it => fuzzy(it.artist, artist) && fuzzy(it.title, title));
+        if (match) {
+          row.style.outline = '2px solid #ff6f61';
+          row.style.background = 'rgba(255, 111, 97, 0.12)';
+          const badge = document.createElement('span');
+          badge.textContent = 'Scrobble duplicate (upgrade candidate)';
+          badge.style.fontSize = '.85em';
+          badge.style.color = '#b33';
+          badge.style.marginLeft = '.5rem';
+          const nameCell = row.querySelector('td.chartlist-name');
+          if (nameCell) nameCell.appendChild(badge);
+        }
+      });
+    });
+  } catch(e){ /* noop */ }
+})();

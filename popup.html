@@ -43,10 +43,16 @@
   <button id="saveRules">Save rules</button>
   <span id="rulesSaved" style="margin-left:.5rem"></span>
   <hr/>
+  <label title="If a matching scrobble exists without album, allow posting an enriched version to 'upgrade' it (API cannot edit/delete past plays). May create duplicates unless you manually remove the old one.">
+    <input id="allowUpgradeMissingAlbum" type="checkbox" />
+    Allow upgrade when album missing
+  </label>
+  <br/>
   <div id="previewBlock" style="display:none">
     <h3>Preview</h3>
     <ul id="previewList" style="max-height:200px; overflow:auto"></ul>
     <button id="pushPreview">Push results</button>
+    <button id="openPreviewTab" style="margin-left:.5rem">Open in new tab</button>
   </div>
   <p id="result"></p>
     <script src="popup.js"></script>

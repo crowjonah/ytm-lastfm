@@ -726,11 +726,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const incoming = msg.items || [];
         console.log('[Scrobble] Received SCROBBLE_BATCH:', incoming.length, 'items:', incoming);
         // Fetch recentLimit, dedupeMinutes, recencyWindowMinutes from storage
-        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, recencyStartEpochSec, recencyEndEpochSec } = await new Promise(r => chrome.storage.sync.get({
+        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, recencyStartEpochSec, recencyEndEpochSec, allowUpgradeMissingAlbum = false } = await new Promise(r => chrome.storage.sync.get({
           dedupeMinutes: DEDUPE_WINDOW_MINUTES,
           recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES,
           recencyStartEpochSec: undefined,
           recencyEndEpochSec: undefined,
+          allowUpgradeMissingAlbum: false,
         }, r));
         // Derive recent fetch size based on recency window (tracks/hour heuristic with buffer)
         const TRACKS_PER_HOUR = 15; // conservative estimate
@@ -748,7 +749,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const idx = recent.reduce((m, r) => {
           const { artist, title } = sanitizeTrackInfo(r);
           const k = `${artist}|${title}`;
-          (m[k] ||= []).push(r.timestamp);
+          (m[k] ||= []).push({ ts: r.timestamp, album: r.album || '' });
           return m;
         }, {});
   const windowSec = dedupeMinutes * 60; // de-dupe window
@@ -759,19 +760,27 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           if (!(it.timestamp >= rangeStartSec && it.timestamp <= rangeEndSec)) return false;
           // Fuzzy match against all recent scrobbles
           let found = false;
+          let upgradeCandidate = false;
           for (const [k, timestamps] of Object.entries(idx)) {
             const [recentArtist, recentTitle] = k.split('|');
             if (
               fuzzyMatch(normIt.artist, recentArtist) &&
               fuzzyMatch(normIt.title, recentTitle)
             ) {
-              if (timestamps.some(ts => Math.abs(ts - it.timestamp) <= windowSec)) {
-                found = true;
-                break;
+              for (const rec of timestamps) {
+                if (Math.abs(rec.ts - it.timestamp) <= windowSec) {
+                  found = true;
+                  // If existing scrobble lacks album but we have album, mark as upgrade candidate
+                  if (!rec.album && it.album) upgradeCandidate = true;
+                  break;
+                }
               }
             }
           }
-          return !found;
+          if (!found) return true;
+          // If we found a duplicate but it's upgradeable and user allowed upgrading, keep it
+          if (found && upgradeCandidate && allowUpgradeMissingAlbum) return true;
+          return false;
         });
         // Attempt album enrichment via Last.fm for items missing album
         const toPost = await enrichAlbumsViaLastFM(toPostBase, 16);

@@ -12,10 +12,12 @@ const els = {
   recencyUnit:   document.getElementById('recencyUnit'),
   recencyStart:  document.getElementById('recencyStart'),
   recencyEnd:    document.getElementById('recencyEnd'),
+  allowUpgradeMissingAlbum: document.getElementById('allowUpgradeMissingAlbum'),
 };
 const previewBlock = document.getElementById('previewBlock');
 const previewList = document.getElementById('previewList');
 const pushPreviewBtn = document.getElementById('pushPreview');
+const openPreviewTabBtn = document.getElementById('openPreviewTab');
 let scanning = false;
 let currentTabId = null;
 
@@ -85,7 +87,46 @@ scanBtn.onclick = async () => {
     previewList.innerHTML = '';
     preview.slice(0, 100).forEach(it => {
       const li = document.createElement('li');
+      const ts = Number(it.timestamp)||0;
+      const d = new Date(ts*1000);
+      const y = d.getUTCFullYear();
+      const m = String(d.getUTCMonth()+1).padStart(2,'0');
+      const dd = String(d.getUTCDate()).padStart(2,'0');
+      const dayStr = `${y}-${m}-${dd}`;
+      // Build best-effort link to user's library for that day
       li.textContent = `${it.artist} — ${it.title}${it.album ? ' ['+it.album+']' : ''}`;
+      // Append helper links
+      const links = document.createElement('div');
+      links.style.fontSize = '.9em';
+      links.style.color = '#555';
+      (async ()=>{
+        const { lfmSession } = await getSync(['lfmSession']);
+        const user = lfmSession?.name;
+        if (user) {
+          const libUrl = `https://www.last.fm/user/${encodeURIComponent(user)}/library?from=${dayStr}&to=${dayStr}`;
+          const a = document.createElement('a');
+          a.href = libUrl;
+          a.textContent = 'Open library day';
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          links.appendChild(document.createTextNode(' — '));
+          links.appendChild(a);
+        }
+        // Track page link (may help quick context)
+        const artistSlug = (it.artist||'').replace(/[\s/]+/g,' ').trim().replace(/\s+/g,'+');
+        const titleSlug = (it.title||'').replace(/[\s/]+/g,' ').trim().replace(/\s+/g,'+');
+        if (artistSlug && titleSlug) {
+          const trackUrl = `https://www.last.fm/search/tracks?q=${encodeURIComponent(`${it.artist} ${it.title}`)}`;
+          const a2 = document.createElement('a');
+          a2.href = trackUrl;
+          a2.textContent = 'Search track';
+          a2.target = '_blank';
+          a2.rel = 'noopener noreferrer';
+          links.appendChild(document.createTextNode(' · '));
+          links.appendChild(a2);
+        }
+      })();
+      li.appendChild(links);
       previewList.appendChild(li);
     });
   } else {
@@ -130,8 +171,9 @@ async function loadRules(){
     recencyValue: storedRecencyValue,
     recencyUnit: storedRecencyUnit,
     recencyStartEpochSec,
-    recencyEndEpochSec
-  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit','recencyStartEpochSec','recencyEndEpochSec']);
+    recencyEndEpochSec,
+    allowUpgradeMissingAlbum = false
+  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit','recencyStartEpochSec','recencyEndEpochSec','allowUpgradeMissingAlbum']);
   let recencyValue = storedRecencyValue;
   let recencyUnit = storedRecencyUnit;
   if ((recencyValue == null || recencyUnit == null) && recencyWindowMinutes) {
@@ -145,6 +187,7 @@ async function loadRules(){
   els.dedupeMinutes.value = dedupeMinutes;
   els.recencyValue.value = recencyValue;
   els.recencyUnit.value = recencyUnit;
+  els.allowUpgradeMissingAlbum.checked = !!allowUpgradeMissingAlbum;
   // Load start/end if present
   if (recencyStartEpochSec) {
     const d = new Date(recencyStartEpochSec * 1000);
@@ -179,6 +222,7 @@ els.saveRules?.addEventListener('click', async () => {
       const dt = new Date(v);
       return Math.floor(dt.getTime()/1000);
     })(),
+    allowUpgradeMissingAlbum: !!els.allowUpgradeMissingAlbum?.checked,
   });
   if (els.rulesSaved) {
     els.rulesSaved.textContent = 'Saved ✓';
@@ -196,6 +240,12 @@ pushPreviewBtn?.addEventListener('click', async () => {
   // Hide preview after push
   previewBlock.style.display = 'none';
   previewList.innerHTML = '';
+});
+
+// Open preview in a new tab
+openPreviewTabBtn?.addEventListener('click', async () => {
+  const url = chrome.runtime.getURL('preview.html');
+  chrome.tabs.create({ url });
 });
 
 // init
