@@ -2,6 +2,18 @@
 const scanBtn = document.getElementById('scan');
 const cancelBtn = document.getElementById('cancel');
 const resultEl = document.getElementById('result');
+// Rules elements
+const els = {
+  dryRun:        document.getElementById('dryRun'),
+  dedupeMinutes: document.getElementById('dedupeMinutes'),
+  saveRules:     document.getElementById('saveRules'),
+  rulesSaved:    document.getElementById('rulesSaved'),
+  recencyValue:  document.getElementById('recencyValue'),
+  recencyUnit:   document.getElementById('recencyUnit'),
+};
+const previewBlock = document.getElementById('previewBlock');
+const previewList = document.getElementById('previewList');
+const pushPreviewBtn = document.getElementById('pushPreview');
 let scanning = false;
 let currentTabId = null;
 
@@ -60,9 +72,24 @@ scanBtn.onclick = async () => {
     type: 'SCROBBLE_BATCH',
     items,
     debug: true,
+    forceDryRun: !!els.dryRun?.checked
   });
 
   resultEl.textContent = res?.msg || `Processed ${count} item(s).`;
+  // If we received a preview, render it and show push button
+  const preview = res?.preview || [];
+  if (Array.isArray(preview) && preview.length) {
+    previewBlock.style.display = '';
+    previewList.innerHTML = '';
+    preview.slice(0, 100).forEach(it => {
+      const li = document.createElement('li');
+      li.textContent = `${it.artist} — ${it.title}${it.album ? ' ['+it.album+']' : ''}`;
+      previewList.appendChild(li);
+    });
+  } else {
+    previewBlock.style.display = 'none';
+    previewList.innerHTML = '';
+  }
   scanBtn.disabled = false;
   cancelBtn.disabled = true;
   scanning = false;
@@ -76,3 +103,75 @@ cancelBtn.onclick = async () => {
   cancelBtn.disabled = true;
   scanning = false;
 };
+
+// --- storage helpers ---
+const getSync = (keys) => new Promise(res => chrome.storage.sync.get(keys, res));
+const setSync = (obj)  => new Promise(res => chrome.storage.sync.set(obj, res));
+
+function recencyMinutes(value, unit){
+  value = Number(value)||0;
+  switch(unit){
+    case 'hours': return value * 60;
+    case 'days': return value * 1440;
+    case 'weeks': return value * 10080;
+    case 'months': return value * 43200;
+    default: return value;
+  }
+}
+
+// Load existing rules into popup controls
+async function loadRules(){
+  const {
+    dryRun = true,
+    dedupeMinutes = 10,
+    recencyWindowMinutes = 14*1440,
+    recencyValue: storedRecencyValue,
+    recencyUnit: storedRecencyUnit
+  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit']);
+  let recencyValue = storedRecencyValue;
+  let recencyUnit = storedRecencyUnit;
+  if ((recencyValue == null || recencyUnit == null) && recencyWindowMinutes) {
+    if (recencyWindowMinutes % 1440 === 0) { recencyUnit = 'days'; recencyValue = recencyWindowMinutes / 1440; }
+    else if (recencyWindowMinutes % 60 === 0) { recencyUnit = 'hours'; recencyValue = recencyWindowMinutes / 60; }
+    else { recencyUnit = 'hours'; recencyValue = Math.round(recencyWindowMinutes / 60); }
+  }
+  if (recencyValue == null) recencyValue = 14;
+  if (!recencyUnit) recencyUnit = 'days';
+  els.dryRun.checked = !!dryRun;
+  els.dedupeMinutes.value = dedupeMinutes;
+  els.recencyValue.value = recencyValue;
+  els.recencyUnit.value = recencyUnit;
+}
+
+// Save rules from popup
+els.saveRules?.addEventListener('click', async () => {
+  const rv = Number(els.recencyValue?.value || 0);
+  const ru = els.recencyUnit?.value || 'days';
+  const minutes = recencyMinutes(rv, ru);
+  await setSync({
+    dryRun:        !!els.dryRun?.checked,
+    dedupeMinutes: Number(els.dedupeMinutes?.value || 10),
+    recencyWindowMinutes: minutes,
+    recencyValue: rv,
+    recencyUnit: ru,
+  });
+  if (els.rulesSaved) {
+    els.rulesSaved.textContent = 'Saved ✓';
+    setTimeout(() => (els.rulesSaved.textContent = ''), 1200);
+  }
+});
+
+// Push the preview results
+pushPreviewBtn?.addEventListener('click', async () => {
+  pushPreviewBtn.disabled = true;
+  resultEl.textContent = 'Pushing preview results...';
+  const res = await chrome.runtime.sendMessage({ type: 'PUSH_PREVIEW' });
+  resultEl.textContent = res?.msg || 'Done';
+  pushPreviewBtn.disabled = false;
+  // Hide preview after push
+  previewBlock.style.display = 'none';
+  previewList.innerHTML = '';
+});
+
+// init
+loadRules();

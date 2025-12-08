@@ -791,10 +791,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         let { dryRun } = await new Promise(r => chrome.storage.sync.get({ dryRun: true }, r));
         dryRun = !!dryRun; // coerce to boolean
         console.log('[Scrobble] dryRun value:', dryRun, 'type:', typeof dryRun);
-        if (dryRun) {
+        if (dryRun || msg.forceDryRun) {
           console.log('[Scrobble] DRY RUN — would post:', toPost.map(i => `${i.artist} - ${i.title}${i.album ? ' ['+i.album+']' : ''} @ ${new Date(i.timestamp * 1000).toISOString()}`));
           console.log('[Scrobble] DRY RUN — album summary:', toPost.filter(i => !!i.album).map(i => `${i.artist} - ${i.title} [${i.album}]`));
-          sendResponse({ ok: true, msg: `Preview: ${toPost.length} new plays.` });
+          // Persist the preview list so popup can "Push results" later
+          await new Promise(r => chrome.storage.local.set({ lastPreviewBatch: { items: toPost, createdAt: Date.now() } }, r));
+          sendResponse({ ok: true, msg: `Preview: ${toPost.length} new plays.`, preview: toPost });
           return;
         }
 
@@ -810,6 +812,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: true, msg: `Scrobbled ${toPost.length} plays in ${Math.ceil(toPost.length/chunkSize)} batches.`, results: allResults });
       } catch (e) {
         console.error('[Scrobble] ERROR:', e);
+        sendResponse({ ok: false, msg: String(e?.message || e) });
+      }
+    }
+    // Push previously previewed results (from dry run)
+    if (msg.type === 'PUSH_PREVIEW') {
+      try {
+        const { lastPreviewBatch } = await new Promise(r => chrome.storage.local.get(['lastPreviewBatch'], r));
+        const items = lastPreviewBatch?.items || [];
+        if (!items.length) {
+          sendResponse({ ok: false, msg: 'No preview results to push. Run a dry scan first.' });
+          return;
+        }
+        const chunkSize = 50;
+        let allResults = [];
+        for (let i = 0; i < items.length; i += chunkSize) {
+          const chunk = items.slice(i, i + chunkSize);
+          const result = await postScrobbles(chunk);
+          allResults.push(result);
+          console.log(`[Scrobble] PUSH_PREVIEW result for chunk ${i/chunkSize+1}:`, result);
+        }
+        // Clear preview after successful push
+        await new Promise(r => chrome.storage.local.remove(['lastPreviewBatch'], r));
+        sendResponse({ ok: true, msg: `Pushed ${items.length} plays from preview in ${Math.ceil(items.length/chunkSize)} batches.`, results: allResults });
+      } catch (e) {
+        console.error('[Scrobble] PUSH_PREVIEW ERROR:', e);
         sendResponse({ ok: false, msg: String(e?.message || e) });
       }
     }
