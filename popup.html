@@ -17,7 +17,7 @@
   </label>
   <br/>
   <label title="Only scrape cards & de-dupe plays within this recent time window.">
-    Recency window
+    Recency window (duration)
     <input id="recencyValue" type="number" value="14" min="0" style="width:4rem" />
     <select id="recencyUnit">
       <option value="hours">hours</option>
@@ -27,6 +27,19 @@
     </select>
   </label>
   <br/>
+  <details style="margin:.5rem 0">
+    <summary>Or specify an explicit date range</summary>
+    <label>
+      Start
+      <input id="recencyStart" type="datetime-local" />
+    </label>
+    <br/>
+    <label>
+      End
+      <input id="recencyEnd" type="datetime-local" />
+    </label>
+    <p style="font-size:.9em;color:#555">If start/end are set, they override the duration. End defaults to now when left empty.</p>
+  </details>
   <button id="saveRules">Save rules</button>
   <span id="rulesSaved" style="margin-left:.5rem"></span>
   <hr/>

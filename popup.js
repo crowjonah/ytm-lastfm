@@ -10,6 +10,8 @@ const els = {
   rulesSaved:    document.getElementById('rulesSaved'),
   recencyValue:  document.getElementById('recencyValue'),
   recencyUnit:   document.getElementById('recencyUnit'),
+  recencyStart:  document.getElementById('recencyStart'),
+  recencyEnd:    document.getElementById('recencyEnd'),
 };
 const previewBlock = document.getElementById('previewBlock');
 const previewList = document.getElementById('previewList');
@@ -126,8 +128,10 @@ async function loadRules(){
     dedupeMinutes = 10,
     recencyWindowMinutes = 14*1440,
     recencyValue: storedRecencyValue,
-    recencyUnit: storedRecencyUnit
-  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit']);
+    recencyUnit: storedRecencyUnit,
+    recencyStartEpochSec,
+    recencyEndEpochSec
+  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit','recencyStartEpochSec','recencyEndEpochSec']);
   let recencyValue = storedRecencyValue;
   let recencyUnit = storedRecencyUnit;
   if ((recencyValue == null || recencyUnit == null) && recencyWindowMinutes) {
@@ -141,6 +145,15 @@ async function loadRules(){
   els.dedupeMinutes.value = dedupeMinutes;
   els.recencyValue.value = recencyValue;
   els.recencyUnit.value = recencyUnit;
+  // Load start/end if present
+  if (recencyStartEpochSec) {
+    const d = new Date(recencyStartEpochSec * 1000);
+    els.recencyStart.value = new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  }
+  if (recencyEndEpochSec) {
+    const d = new Date(recencyEndEpochSec * 1000);
+    els.recencyEnd.value = new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  }
 }
 
 // Save rules from popup
@@ -154,6 +167,18 @@ els.saveRules?.addEventListener('click', async () => {
     recencyWindowMinutes: minutes,
     recencyValue: rv,
     recencyUnit: ru,
+    recencyStartEpochSec: (function(){
+      const v = els.recencyStart?.value;
+      if (!v) return undefined;
+      const dt = new Date(v);
+      return Math.floor(dt.getTime()/1000);
+    })(),
+    recencyEndEpochSec: (function(){
+      const v = els.recencyEnd?.value;
+      if (!v) return undefined;
+      const dt = new Date(v);
+      return Math.floor(dt.getTime()/1000);
+    })(),
   });
   if (els.rulesSaved) {
     els.rulesSaved.textContent = 'Saved ✓';

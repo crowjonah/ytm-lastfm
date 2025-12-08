@@ -726,19 +726,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const incoming = msg.items || [];
         console.log('[Scrobble] Received SCROBBLE_BATCH:', incoming.length, 'items:', incoming);
         // Fetch recentLimit, dedupeMinutes, recencyWindowMinutes from storage
-        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES } = await new Promise(r => chrome.storage.sync.get({
+        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, recencyStartEpochSec, recencyEndEpochSec } = await new Promise(r => chrome.storage.sync.get({
           dedupeMinutes: DEDUPE_WINDOW_MINUTES,
           recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES,
+          recencyStartEpochSec: undefined,
+          recencyEndEpochSec: undefined,
         }, r));
         // Derive recent fetch size based on recency window (tracks/hour heuristic with buffer)
         const TRACKS_PER_HOUR = 15; // conservative estimate
         const BUFFER = 1.3; // 30% headroom
-        const effectiveDedupWindowMinutes = recencyWindowMinutes + DEDUPE_ADDITIONAL_LOOKBACK_MINUTES;
+        // Determine effective time window
+        const nowSec = Math.floor(Date.now()/1000);
+        const rangeStartSec = Number.isFinite(recencyStartEpochSec) ? recencyStartEpochSec : (nowSec - recencyWindowMinutes * 60);
+        const rangeEndSec = Number.isFinite(recencyEndEpochSec) ? recencyEndEpochSec : nowSec;
+        const effectiveDedupWindowMinutes = ((rangeEndSec - rangeStartSec) / 60) + DEDUPE_ADDITIONAL_LOOKBACK_MINUTES;
         const computedRecentLimit = Math.min(1000, Math.max(50, Math.round((effectiveDedupWindowMinutes/60) * TRACKS_PER_HOUR * BUFFER)));
         // Compute threshold & pull recent
-          const sinceEpochSec = Math.floor(Date.now()/1000) - effectiveDedupWindowMinutes * 60;
-        const recent = await fetchRecent(computedRecentLimit, sinceEpochSec);
-        console.log('[Scrobble] Fetched recent scrobbles:', recent.length, { usedLimit: computedRecentLimit, recencyWindowMinutes, dedupeAdditionalLookbackMinutes: DEDUPE_ADDITIONAL_LOOKBACK_MINUTES, effectiveDedupWindowMinutes });
+            const sinceEpochSec = rangeStartSec - DEDUPE_ADDITIONAL_LOOKBACK_MINUTES * 60;
+          const recent = await fetchRecent(computedRecentLimit, sinceEpochSec);
+          console.log('[Scrobble] Fetched recent scrobbles:', recent.length, { usedLimit: computedRecentLimit, rangeStartSec, rangeEndSec, dedupeAdditionalLookbackMinutes: DEDUPE_ADDITIONAL_LOOKBACK_MINUTES, effectiveDedupWindowMinutes });
         const idx = recent.reduce((m, r) => {
           const { artist, title } = sanitizeTrackInfo(r);
           const k = `${artist}|${title}`;
@@ -749,7 +755,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
         const toPostBase = incoming.filter(it => {
           const normIt = sanitizeTrackInfo(it);
-          if (it.timestamp < sinceEpochSec) return false; // ignore items older than recency window
+          // Only include items within selected range
+          if (!(it.timestamp >= rangeStartSec && it.timestamp <= rangeEndSec)) return false;
           // Fuzzy match against all recent scrobbles
           let found = false;
           for (const [k, timestamps] of Object.entries(idx)) {
@@ -783,7 +790,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           console.log('[Scrobble] incoming:', incoming.length,
                       'recent:', recent.length,
                       'toPost:', toPost.length,
-                      'recencyWindowMinutes:', recencyWindowMinutes,
+                      'rangeStartSec:', rangeStartSec,
+                      'rangeEndSec:', rangeEndSec,
                       'computedRecentLimit:', computedRecentLimit);
           if (!toPost.length) {
             sendResponse({ ok: true, msg: 'Nothing new to scrobble (all dupes).' });
