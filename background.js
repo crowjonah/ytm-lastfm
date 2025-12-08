@@ -233,12 +233,35 @@ async function enrichAlbumsViaLastFM(items, maxLookups = 14, perLookupMs = 2000,
           for (const cand of ordered.slice(0,5)) {
             const aBest = normalizeForLookup(cand.artist || searchArtist);
             const tBest = normalizeForLookup(cand.name || searchTrack);
+            // Prefer MBID when present to avoid ambiguity
+            const mbid = (cand.mbid || '').trim();
+            let j4 = null; let dur4 = 0;
+            if (mbid) {
+              const params4mb = new URLSearchParams({ method: 'track.getInfo', api_key: apiKey, mbid, format: 'json' });
+              if (LOG) console.debug('[AlbumEnrich][getInfo#4-from-search-mbid][start]', { mbid });
+              const tStart4mb = Date.now();
+              const p4mb = fetch(`${LFM_ROOT}?${params4mb.toString()}`).then(r => (r.ok ? r.json() : null));
+              j4 = await Promise.race([ p4mb, new Promise(res => setTimeout(() => res(null), perLookupMs)) ]);
+              dur4 = Date.now() - tStart4mb;
+              const alb4m = j4?.track?.album?.title || '';
+              const albArt4m = j4?.track?.album?.artist || '';
+              const corrTitle4m = j4?.track?.name || '';
+              const corrArtist4m = j4?.track?.artist?.name || '';
+              if (LOG) console.debug('[AlbumEnrich][getInfo#4-from-search-mbid][end]', { durationMs: dur4, timedOut: !j4, album: alb4m || '', correctedArtist: corrArtist4m || '', correctedTitle: corrTitle4m || '' });
+              if (alb4m || corrTitle4m || corrArtist4m) {
+                albumTitle = albumTitle || alb4m;
+                albumArtist = albumArtist || albArt4m;
+                correctedTitle = correctedTitle || corrTitle4m;
+                correctedArtist = correctedArtist || corrArtist4m;
+                break;
+              }
+            }
             const params4 = new URLSearchParams({ method: 'track.getInfo', api_key: apiKey, artist: aBest, track: tBest, autocorrect: '1', format: 'json' });
             if (LOG) console.debug('[AlbumEnrich][getInfo#4-from-search][start]', { artist: aBest, track: tBest });
             const tStart4 = Date.now();
             const p4 = fetch(`${LFM_ROOT}?${params4.toString()}`).then(r => (r.ok ? r.json() : null));
-            const j4 = await Promise.race([ p4, new Promise(res => setTimeout(() => res(null), perLookupMs)) ]);
-            const dur4 = Date.now() - tStart4;
+            j4 = await Promise.race([ p4, new Promise(res => setTimeout(() => res(null), perLookupMs)) ]);
+            dur4 = Date.now() - tStart4;
             const alb4 = j4?.track?.album?.title || '';
             const albArt4 = j4?.track?.album?.artist || '';
             const corrTitle4 = j4?.track?.name || '';
@@ -250,6 +273,40 @@ async function enrichAlbumsViaLastFM(items, maxLookups = 14, perLookupMs = 2000,
               correctedTitle = correctedTitle || corrTitle4;
               correctedArtist = correctedArtist || corrArtist4;
               break; // stop after first useful hit
+            }
+          }
+          // If we still have no album after trying candidates, try artist.getTopTracks and match by title (helps canonical collab credits)
+          if (!albumTitle) {
+            const topParams = new URLSearchParams({ method: 'artist.getTopTracks', api_key: apiKey, artist: searchArtist, limit: '10', format: 'json' });
+            if (LOG) console.debug('[AlbumEnrich][artistTopTracks][start]', { artist: searchArtist });
+            const pTop = fetch(`${LFM_ROOT}?${topParams.toString()}`).then(r => (r.ok ? r.json() : null));
+            const jTop = await Promise.race([ pTop, new Promise(res => setTimeout(() => res(null), Math.max(perLookupMs, 2200))) ]);
+            const topTracks = Array.isArray(jTop?.toptracks?.track) ? jTop.toptracks.track : [];
+            if (LOG) console.debug('[AlbumEnrich][artistTopTracks][end]', { timedOut: !jTop, count: topTracks.length });
+            // Fuzzy match by normalized title
+            const normTitle = normalizeForLookup(searchTrack).toLowerCase();
+            const bestTop = topTracks.find(tt => {
+              const name = normalizeForLookup(tt?.name || '').toLowerCase();
+              return name === normTitle || fuzzyMatch(name, normTitle);
+            });
+            if (bestTop) {
+              const aTop = normalizeForLookup(bestTop?.artist?.name || searchArtist);
+              const tTop = normalizeForLookup(bestTop?.name || searchTrack);
+              const params4c = new URLSearchParams({ method: 'track.getInfo', api_key: apiKey, artist: aTop, track: tTop, autocorrect: '1', format: 'json' });
+              if (LOG) console.debug('[AlbumEnrich][getInfo#4c-from-topTracks][start]', { artist: aTop, track: tTop });
+              const p4c = fetch(`${LFM_ROOT}?${params4c.toString()}`).then(r => (r.ok ? r.json() : null));
+              const j4c = await Promise.race([ p4c, new Promise(res => setTimeout(() => res(null), perLookupMs)) ]);
+              const alb4c = j4c?.track?.album?.title || '';
+              const albArt4c = j4c?.track?.album?.artist || '';
+              const corrTitle4c = j4c?.track?.name || '';
+              const corrArtist4c = j4c?.track?.artist?.name || '';
+              if (LOG) console.debug('[AlbumEnrich][getInfo#4c-from-topTracks][end]', { album: alb4c || '', correctedArtist: corrArtist4c || '', correctedTitle: corrTitle4c || '' });
+              if (alb4c || corrTitle4c || corrArtist4c) {
+                albumTitle = albumTitle || alb4c;
+                albumArtist = albumArtist || albArt4c;
+                correctedTitle = correctedTitle || corrTitle4c;
+                correctedArtist = correctedArtist || corrArtist4c;
+              }
             }
           }
         } else {
@@ -706,7 +763,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return !found;
         });
         // Attempt album enrichment via Last.fm for items missing album
-        const toPost = await enrichAlbumsViaLastFM(toPostBase, 10);
+        const toPost = await enrichAlbumsViaLastFM(toPostBase, 16);
         console.log('[Scrobble] After deduplication + album enrich, toPost:', toPost.length, toPost);
         try {
           console.table(toPost.map(i => ({
