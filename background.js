@@ -46,6 +46,9 @@ const LFM_ROOT = 'https://ws.audioscrobbler.com/2.0/';
 const RECENT_FETCH_LIMIT = 200; // how many recent to fetch for dedupe
 const DEDUPE_WINDOW_MINUTES = 5; // de-dupe window in minutes (default, can be overridden in options)
 const DEFAULT_RECENCY_WINDOW_MINUTES = 14 * 24 * 60;
+// Extra lookback for Last.fm recent fetch used solely for deduplication, independent of scrape recency.
+// This "slop" strengthens dedup by including more historical plays to compare against.
+const DEDUPE_ADDITIONAL_LOOKBACK_MINUTES = 24 * 60; // 24 hours
 
 // Normalize artist/title for Last.fm lookups (strip common noise)
 function normalizeForLookup(s) {
@@ -730,11 +733,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // Derive recent fetch size based on recency window (tracks/hour heuristic with buffer)
         const TRACKS_PER_HOUR = 15; // conservative estimate
         const BUFFER = 1.3; // 30% headroom
-        const computedRecentLimit = Math.min(1000, Math.max(50, Math.round((recencyWindowMinutes/60) * TRACKS_PER_HOUR * BUFFER)));
+        const effectiveDedupWindowMinutes = recencyWindowMinutes + DEDUPE_ADDITIONAL_LOOKBACK_MINUTES;
+        const computedRecentLimit = Math.min(1000, Math.max(50, Math.round((effectiveDedupWindowMinutes/60) * TRACKS_PER_HOUR * BUFFER)));
         // Compute threshold & pull recent
-        const sinceEpochSec = Math.floor(Date.now()/1000) - recencyWindowMinutes * 60;
-  const recent = await fetchRecent(computedRecentLimit, sinceEpochSec);
-  console.log('[Scrobble] Fetched recent scrobbles:', recent.length, { usedLimit: computedRecentLimit, recencyWindowMinutes });
+          const sinceEpochSec = Math.floor(Date.now()/1000) - effectiveDedupWindowMinutes * 60;
+        const recent = await fetchRecent(computedRecentLimit, sinceEpochSec);
+        console.log('[Scrobble] Fetched recent scrobbles:', recent.length, { usedLimit: computedRecentLimit, recencyWindowMinutes, dedupeAdditionalLookbackMinutes: DEDUPE_ADDITIONAL_LOOKBACK_MINUTES, effectiveDedupWindowMinutes });
         const idx = recent.reduce((m, r) => {
           const { artist, title } = sanitizeTrackInfo(r);
           const k = `${artist}|${title}`;
