@@ -5,6 +5,10 @@
   <button id="scan">Scan page</button>
   <button id="cancel" disabled>Cancel</button>
   <hr/>
+  <div id="progress" style="display:none; margin:.25rem 0 1rem;">
+    <progress id="progressBar" max="100" value="0" style="width:100%"></progress>
+    <div id="progressText" style="font-size:.9em;color:#555;margin-top:.25rem"></div>
+  </div>
   <h3>Scrobble rules</h3>
   <label>
     <input id="dryRun" type="checkbox" checked />

@@ -17,6 +17,10 @@ const els = {
 const previewBlock = document.getElementById('previewBlock');
 const previewList = document.getElementById('previewList');
 const pushPreviewBtn = document.getElementById('pushPreview');
+// Progress UI
+const progressWrap = document.getElementById('progress');
+const progressBar = document.getElementById('progressBar');
+const progressText = document.getElementById('progressText');
 const openPreviewTabBtn = document.getElementById('openPreviewTab');
 let scanning = false;
 let currentTabId = null;
@@ -26,6 +30,10 @@ scanBtn.onclick = async () => {
   scanBtn.disabled = true;
   cancelBtn.disabled = false;
   resultEl.textContent = 'Scanning...';
+  // Show progress UI
+  if (progressWrap) progressWrap.style.display = '';
+  if (progressBar) { progressBar.max = 100; progressBar.value = 0; }
+  if (progressText) progressText.textContent = 'Starting…';
   scanning = true;
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -142,6 +150,7 @@ scanBtn.onclick = async () => {
   scanBtn.disabled = false;
   cancelBtn.disabled = true;
   scanning = false;
+  if (progressWrap) progressWrap.style.display = 'none';
 };
 
 cancelBtn.onclick = async () => {
@@ -151,6 +160,7 @@ cancelBtn.onclick = async () => {
   scanBtn.disabled = false;
   cancelBtn.disabled = true;
   scanning = false;
+  if (progressWrap) progressWrap.style.display = 'none';
 };
 
 // --- storage helpers ---
@@ -256,3 +266,32 @@ openPreviewTabBtn?.addEventListener('click', async () => {
 
 // init
 loadRules();
+
+// Listen for progress ticks from the content script
+chrome.runtime.onMessage.addListener((msg) => {
+  if (!msg || msg.type !== 'SCRAPE_PROGRESS') return;
+  if (!progressBar || !progressText) return;
+  if (msg.phase === 'scroll') {
+    // Unknown total; show indeterminate progress with textual counts
+    progressBar.removeAttribute('max'); // indeterminate
+    progressBar.value = 0;
+    const sIdx = Number(msg.scrollIndex||0) + 1;
+    progressText.textContent = `Loading cards… (scroll #${sIdx}, loaded: ${msg.cardsLoaded||0})`;
+  } else if (msg.phase === 'parse-start') {
+    const total = Number(msg.totalCards||0) || 100;
+    progressBar.max = total;
+    progressBar.value = 0;
+    progressText.textContent = `Parsing cards… 0/${total}`;
+  } else if (msg.phase === 'parse') {
+    const total = Number(msg.totalCards||0) || progressBar.max || 100;
+    const processed = Number(msg.processed||0);
+    progressBar.max = total;
+    progressBar.value = Math.min(processed, total);
+    progressText.textContent = `Parsing cards… ${processed}/${total}`;
+  } else if (msg.phase === 'done') {
+    progressBar.max = 100; progressBar.value = 100;
+    progressText.textContent = `Parsed ${msg.itemsCount||0} item(s).`;
+  } else if (msg.phase === 'cancelled') {
+    progressText.textContent = 'Cancelled.';
+  }
+});

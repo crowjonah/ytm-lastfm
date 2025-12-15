@@ -4,6 +4,10 @@ let scanCancelled = false;
 
 const delay = (ms) => new Promise(r => setTimeout(r, ms));
 const DEFAULT_SCROLL_DELAY = 3000; // fixed (no longer user-configurable)
+// Emit progress messages to the extension (popup listens and updates the UI)
+function emitProgress(payload){
+  try { chrome.runtime.sendMessage({ type: 'SCRAPE_PROGRESS', ...payload }); } catch(e){}
+}
 const DEFAULT_MAX_SCROLLS = 60; // reasonable upper bound to load enough cards
 // Default recency window: 14 days (in minutes)
 const DEFAULT_RECENCY_WINDOW_MINUTES = 14 * 24 * 60;
@@ -208,6 +212,7 @@ async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scro
     }
     if (newestBatchOldestTs < oldestSeen) oldestSeen = newestBatchOldestTs;
     if (debug) console.debug(`[YT Activity] Scroll #${scrolls+1}: cards=${cards.length} oldestSeenTs=${oldestSeen} oldestAllowedSec=${oldestAllowedSec}`);
+    emitProgress({ phase: 'scroll', cardsLoaded: cards.length, scrollIndex: scrolls, oldestSeen, oldestAllowedSec });
     // Stop early if we have at least one card and the oldest we can see is already older than window
     if (cards.length && oldestAllowedSec && oldestSeen !== Infinity && oldestSeen < oldestAllowedSec) {
       earlyStopReason = 'oldestExceeded';
@@ -251,6 +256,7 @@ async function parsePage(onlyVisible = true, debug = true) {
   }
   const cards = findCards();
   if (debug) console.debug('[YT Activity] cards found:', cards.length, cards);
+  emitProgress({ phase: 'parse-start', totalCards: cards.length });
 
   const items = [];
   let metaFetches = 0;
@@ -264,6 +270,7 @@ async function parsePage(onlyVisible = true, debug = true) {
   const skippedSamples = [];
   // refresh nowSec (cheap) before iterating; oldestAllowed already defined
   nowSec = Date.now()/1000;
+  let processed = 0;
   for (const card of cards) {
     if (scanCancelled) {
       if (debug) console.debug('[YT Activity] Scan cancelled during card parse.');
@@ -327,6 +334,8 @@ async function parsePage(onlyVisible = true, debug = true) {
           }
     const timestamp = parseCardTimestamp(card);
 
+    processed++;
+    if (processed % 20 === 0) emitProgress({ phase: 'parse', processed, totalCards: cards.length });
     if (debug) {
       console.log('[YT Activity] CARD:', {
         title, artist, timestamp, preview: (card.innerText || '').slice(0, 160)
@@ -371,6 +380,7 @@ async function parsePage(onlyVisible = true, debug = true) {
     'recencyWindowMinutes:', recencyWindowMinutes,
     'scrollStats:', scrollStats);
   if (debug && skippedSamples.length) console.debug('[YT Activity] Skipped sample details:', skippedSamples);
+  emitProgress({ phase: 'done', itemsCount: items.length });
   return items;
 }
 
@@ -399,6 +409,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({ ok: true });
     } else if (msg.type === 'CANCEL_SCAN') {
       scanCancelled = true;
+      emitProgress({ phase: 'cancelled' });
       sendResponse({ ok: true });
     }
   })();
