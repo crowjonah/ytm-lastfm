@@ -126,6 +126,12 @@ scanBtn.onclick = async () => {
           links.appendChild(a2);
         }
       })();
+      // Add status label
+      const status = document.createElement('div');
+      status.style.fontSize = '.85em';
+      status.style.color = '#b33';
+      if (it._upgradeCandidate) status.textContent = 'Upgrade candidate (existing scrobble lacks album)';
+      li.appendChild(status);
       li.appendChild(links);
       previewList.appendChild(li);
     });

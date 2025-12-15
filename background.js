@@ -754,6 +754,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }, {});
   const windowSec = dedupeMinutes * 60; // de-dupe window
 
+        const toPostTagged = [];
         const toPostBase = incoming.filter(it => {
           const normIt = sanitizeTrackInfo(it);
           // Only include items within selected range
@@ -771,19 +772,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 if (Math.abs(rec.ts - it.timestamp) <= windowSec) {
                   found = true;
                   // If existing scrobble lacks album but we have album, mark as upgrade candidate
-                  if (!rec.album && it.album) upgradeCandidate = true;
+                  if (!rec.album && (it.album || true)) upgradeCandidate = true;
                   break;
                 }
               }
             }
           }
-          if (!found) return true;
+          if (!found) {
+            toPostTagged.push({ ...it, _upgradeCandidate: false });
+            return true;
+          }
           // If we found a duplicate but it's upgradeable and user allowed upgrading, keep it
-          if (found && upgradeCandidate && allowUpgradeMissingAlbum) return true;
+          if (found && upgradeCandidate && allowUpgradeMissingAlbum) {
+            toPostTagged.push({ ...it, _upgradeCandidate: true });
+            return true;
+          }
           return false;
         });
         // Attempt album enrichment via Last.fm for items missing album
-        const toPost = await enrichAlbumsViaLastFM(toPostBase, 16);
+        // Preserve upgrade flags through enrichment
+        const toPost = (await enrichAlbumsViaLastFM(toPostBase, 16)).map(en => {
+          const tag = toPostTagged.find(t => t.timestamp === en.timestamp && sanitizeTrackInfo(t).artist === sanitizeTrackInfo(en).artist && sanitizeTrackInfo(t).title === sanitizeTrackInfo(en).title);
+          return tag ? { ...en, _upgradeCandidate: !!tag._upgradeCandidate } : { ...en };
+        });
         console.log('[Scrobble] After deduplication + album enrich, toPost:', toPost.length, toPost);
         try {
           console.table(toPost.map(i => ({

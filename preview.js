@@ -43,6 +43,13 @@
     preview.slice(0, 500).forEach(it => {
       const li = document.createElement('li');
       li.textContent = `${it.artist} — ${it.title}${it.album ? ' ['+it.album+']' : ''}`;
+      if (it._upgradeCandidate) {
+        const status = document.createElement('div');
+        status.className = 'note';
+        status.style.color = '#b33';
+        status.textContent = 'Upgrade candidate (existing scrobble lacks album)';
+        li.appendChild(status);
+      }
       li.appendChild(createLinks(it));
       list.appendChild(li);
     });
