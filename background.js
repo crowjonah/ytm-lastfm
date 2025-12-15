@@ -94,8 +94,9 @@ async function fetchRecent(limit = RECENT_FETCH_LIMIT, sinceEpochSec = 0) {
       const artist = t?.artist?.['#text'] || '';
       const title  = t?.name || '';
       const uts    = Number(t?.date?.uts); // not present for “now playing”
+      const album  = (t?.album && (t.album['#text'] || t.album.title || '')) || '';
       return (artist && title && Number.isFinite(uts))
-        ? { artist, title, timestamp: uts }
+        ? { artist, title, timestamp: uts, album }
         : null;
     })
     .filter(Boolean)
@@ -785,7 +786,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 if (Math.abs(rec.ts - it.timestamp) <= windowSec) {
                   found = true;
                   // If existing scrobble lacks album but we have album, mark as upgrade candidate
-                  if (!rec.album && (it.album || true)) upgradeCandidate = true;
+                  if (!rec.album && it.album) upgradeCandidate = true;
                   break;
                 }
               }
