@@ -806,11 +806,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // Attempt album enrichment via Last.fm for items missing album
         // Preserve upgrade flags through enrichment
         const aggressive = !!aggressiveAlbumLookup;
+        // Dynamically scale enrichment budgets so a single run attempts all candidates,
+        // while still respecting a sensible overall cap to avoid long blocks.
+        const perLookupMs = aggressive ? 3500 : 2000;
+        const maxLookups = Math.max(1, toPostBase.length);
+        const minOverall = aggressive ? 15000 : 6000;
+        const capOverall = aggressive ? 60000 : 30000; // hard cap per run
+        const overallMs = Math.min(capOverall, Math.max(minOverall, Math.round(perLookupMs * maxLookups * 1.2)));
         const toPost = (await enrichAlbumsViaLastFM(
           toPostBase,
-          aggressive ? 40 : 16,
-          aggressive ? 3500 : 2000,
-          aggressive ? 15000 : 6000,
+          maxLookups,
+          perLookupMs,
+          overallMs,
           { aggressive }
         )).map(en => {
           const tag = toPostTagged.find(t => t.timestamp === en.timestamp && sanitizeTrackInfo(t).artist === sanitizeTrackInfo(en).artist && sanitizeTrackInfo(t).title === sanitizeTrackInfo(en).title);
