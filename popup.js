@@ -13,6 +13,7 @@ const els = {
   recencyStart:  document.getElementById('recencyStart'),
   recencyEnd:    document.getElementById('recencyEnd'),
   allowUpgradeMissingAlbum: document.getElementById('allowUpgradeMissingAlbum'),
+  aggressiveAlbumLookup: document.getElementById('aggressiveAlbumLookup'),
 };
 const previewBlock = document.getElementById('previewBlock');
 const previewList = document.getElementById('previewList');
@@ -195,8 +196,9 @@ async function loadRules(){
     recencyUnit: storedRecencyUnit,
     recencyStartEpochSec,
     recencyEndEpochSec,
-    allowUpgradeMissingAlbum = false
-  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit','recencyStartEpochSec','recencyEndEpochSec','allowUpgradeMissingAlbum']);
+    allowUpgradeMissingAlbum = false,
+    aggressiveAlbumLookup = false
+  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit','recencyStartEpochSec','recencyEndEpochSec','allowUpgradeMissingAlbum','aggressiveAlbumLookup']);
   let recencyValue = storedRecencyValue;
   let recencyUnit = storedRecencyUnit;
   if ((recencyValue == null || recencyUnit == null) && recencyWindowMinutes) {
@@ -211,6 +213,7 @@ async function loadRules(){
   els.recencyValue.value = recencyValue;
   els.recencyUnit.value = recencyUnit;
   els.allowUpgradeMissingAlbum.checked = !!allowUpgradeMissingAlbum;
+  els.aggressiveAlbumLookup.checked = !!aggressiveAlbumLookup;
   // Load start/end if present
   if (recencyStartEpochSec) {
     const d = new Date(recencyStartEpochSec * 1000);
@@ -246,6 +249,7 @@ els.saveRules?.addEventListener('click', async () => {
       return Math.floor(dt.getTime()/1000);
     })(),
     allowUpgradeMissingAlbum: !!els.allowUpgradeMissingAlbum?.checked,
+    aggressiveAlbumLookup: !!els.aggressiveAlbumLookup?.checked,
   });
   if (els.rulesSaved) {
     els.rulesSaved.textContent = 'Saved ✓';

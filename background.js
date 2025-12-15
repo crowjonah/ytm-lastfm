@@ -138,7 +138,17 @@ async function postScrobbles(batch) {
 }
 
 // Best-effort album enrichment via Last.fm track.getInfo for items missing album
-async function enrichAlbumsViaLastFM(items, maxLookups = 14, perLookupMs = 2000, overallMs = 6000) {
+// When aggressive mode is enabled, budgets are higher and we are more willing to accept compilation-like albums.
+function filterAlbumChoice(title, aggressive) {
+  const t = (title || '').trim();
+  if (!t) return '';
+  // Avoid obvious compilation/greatest hits unless aggressive mode
+  const bad = /(compilation|greatest\s+hits|best\s+of|anthology|singles\s+collection)/i;
+  if (!aggressive && bad.test(t)) return '';
+  return t;
+}
+
+async function enrichAlbumsViaLastFM(items, maxLookups = 14, perLookupMs = 2000, overallMs = 6000, opts = { aggressive: false }) {
   const { apiKey } = await getCreds();
   if (!apiKey) return items;
   const out = [];
@@ -345,6 +355,8 @@ async function enrichAlbumsViaLastFM(items, maxLookups = 14, perLookupMs = 2000,
           }
         }
       }
+      // Apply simple album selection filter based on aggressive mode
+      albumTitle = filterAlbumChoice(albumTitle, !!opts.aggressive);
       if (albumTitle || correctedTitle || correctedArtist) {
         const baseArtist = correctedArtist || it.artist;
         const baseTitle = correctedTitle || it.title;
@@ -726,12 +738,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const incoming = msg.items || [];
         console.log('[Scrobble] Received SCROBBLE_BATCH:', incoming.length, 'items:', incoming);
         // Fetch recentLimit, dedupeMinutes, recencyWindowMinutes from storage
-        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, recencyStartEpochSec, recencyEndEpochSec, allowUpgradeMissingAlbum = false } = await new Promise(r => chrome.storage.sync.get({
+        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, recencyStartEpochSec, recencyEndEpochSec, allowUpgradeMissingAlbum = false, aggressiveAlbumLookup = false } = await new Promise(r => chrome.storage.sync.get({
           dedupeMinutes: DEDUPE_WINDOW_MINUTES,
           recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES,
           recencyStartEpochSec: undefined,
           recencyEndEpochSec: undefined,
           allowUpgradeMissingAlbum: false,
+          aggressiveAlbumLookup: false,
         }, r));
         // Derive recent fetch size based on recency window (tracks/hour heuristic with buffer)
         const TRACKS_PER_HOUR = 15; // conservative estimate
@@ -791,7 +804,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         });
         // Attempt album enrichment via Last.fm for items missing album
         // Preserve upgrade flags through enrichment
-        const toPost = (await enrichAlbumsViaLastFM(toPostBase, 16)).map(en => {
+        const aggressive = !!aggressiveAlbumLookup;
+        const toPost = (await enrichAlbumsViaLastFM(
+          toPostBase,
+          aggressive ? 40 : 16,
+          aggressive ? 3500 : 2000,
+          aggressive ? 15000 : 6000,
+          { aggressive }
+        )).map(en => {
           const tag = toPostTagged.find(t => t.timestamp === en.timestamp && sanitizeTrackInfo(t).artist === sanitizeTrackInfo(en).artist && sanitizeTrackInfo(t).title === sanitizeTrackInfo(en).title);
           return tag ? { ...en, _upgradeCandidate: !!tag._upgradeCandidate } : { ...en };
         });
