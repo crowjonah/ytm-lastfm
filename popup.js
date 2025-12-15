@@ -21,6 +21,9 @@ const pushPreviewBtn = document.getElementById('pushPreview');
 const progressWrap = document.getElementById('progress');
 const progressBar = document.getElementById('progressBar');
 const progressText = document.getElementById('progressText');
+// ETA tracking
+let progressStartTs = 0;
+let etaWindow = [];
 const openPreviewTabBtn = document.getElementById('openPreviewTab');
 let scanning = false;
 let currentTabId = null;
@@ -34,6 +37,8 @@ scanBtn.onclick = async () => {
   if (progressWrap) progressWrap.style.display = '';
   if (progressBar) { progressBar.max = 100; progressBar.value = 0; }
   if (progressText) progressText.textContent = 'Starting…';
+  progressStartTs = Date.now();
+  etaWindow = [];
   scanning = true;
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -151,6 +156,7 @@ scanBtn.onclick = async () => {
   cancelBtn.disabled = true;
   scanning = false;
   if (progressWrap) progressWrap.style.display = 'none';
+  progressStartTs = 0; etaWindow = [];
 };
 
 cancelBtn.onclick = async () => {
@@ -161,6 +167,7 @@ cancelBtn.onclick = async () => {
   cancelBtn.disabled = true;
   scanning = false;
   if (progressWrap) progressWrap.style.display = 'none';
+  progressStartTs = 0; etaWindow = [];
 };
 
 // --- storage helpers ---
@@ -282,15 +289,44 @@ chrome.runtime.onMessage.addListener((msg) => {
     progressBar.max = total;
     progressBar.value = 0;
     progressText.textContent = `Parsing cards… 0/${total}`;
+    progressStartTs = Date.now();
+    etaWindow = [];
   } else if (msg.phase === 'parse') {
     const total = Number(msg.totalCards||0) || progressBar.max || 100;
     const processed = Number(msg.processed||0);
     progressBar.max = total;
     progressBar.value = Math.min(processed, total);
-    progressText.textContent = `Parsing cards… ${processed}/${total}`;
+    // Push sample for ETA (processed per time)
+    const now = Date.now();
+    etaWindow.push({ t: now, n: processed });
+    // Keep last ~8 samples (~160 cards at 20-per-sample)
+    if (etaWindow.length > 8) etaWindow.shift();
+    let etaStr = '';
+    if (etaWindow.length >= 2) {
+      const first = etaWindow[0];
+      const last = etaWindow[etaWindow.length-1];
+      const dn = Math.max(1, last.n - first.n);
+      const dt = Math.max(1, (last.t - first.t) / 1000);
+      const rate = dn / dt; // cards/sec
+      const remaining = Math.max(0, total - processed);
+      const secLeft = rate > 0 ? Math.round(remaining / rate) : 0;
+      const m = Math.floor(secLeft / 60);
+      const s = secLeft % 60;
+      etaStr = ` • ETA ${m}m ${String(s).padStart(2,'0')}s`;
+    }
+    progressText.textContent = `Parsing cards… ${processed}/${total}${etaStr}`;
   } else if (msg.phase === 'done') {
     progressBar.max = 100; progressBar.value = 100;
-    progressText.textContent = `Parsed ${msg.itemsCount||0} item(s).`;
+    const total = progressBar.max;
+    const doneAt = Date.now();
+    let elapsedStr = '';
+    if (progressStartTs) {
+      const secs = Math.round((doneAt - progressStartTs)/1000);
+      const m = Math.floor(secs/60);
+      const s = secs % 60;
+      elapsedStr = ` • ${m}m ${String(s).padStart(2,'0')}s`;
+    }
+    progressText.textContent = `Parsed ${msg.itemsCount||0} item(s).${elapsedStr}`;
   } else if (msg.phase === 'cancelled') {
     progressText.textContent = 'Cancelled.';
   }
