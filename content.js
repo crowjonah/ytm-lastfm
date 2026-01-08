@@ -9,6 +9,7 @@ function emitProgress(payload){
   try { chrome.runtime.sendMessage({ type: 'SCRAPE_PROGRESS', ...payload }); } catch(e){}
 }
 const DEFAULT_MAX_SCROLLS = 60; // reasonable upper bound to load enough cards
+const BOUNDARY_SCROLL_SLOP_MINUTES = 10; // small overlap so boundary edge items are included
 // Default recency window: 14 days (in minutes)
 const DEFAULT_RECENCY_WINDOW_MINUTES = 14 * 24 * 60;
 // Performance caps to avoid too many background fetches per page
@@ -238,16 +239,20 @@ async function autoScrollToLoadAllCards({ maxScrolls = DEFAULT_MAX_SCROLLS, scro
 /** Main: harvest visible cards, with auto-scroll */
 async function parsePage(onlyVisible = true, debug = true) {
   // Only recencyWindowMinutes is configurable now
-  const { recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment = true, maxMetaFetches = DEFAULT_MAX_META_FETCHES, maxAlbumEnrich = DEFAULT_MAX_ALBUM_ENRICH } = await new Promise(res => {
+  const { recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment = true, maxMetaFetches = DEFAULT_MAX_META_FETCHES, maxAlbumEnrich = DEFAULT_MAX_ALBUM_ENRICH, lastBoundaryEpochSec = 0 } = await new Promise(res => {
     if (chrome?.storage?.sync) {
-      chrome.storage.sync.get({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment: true, maxMetaFetches: DEFAULT_MAX_META_FETCHES, maxAlbumEnrich: DEFAULT_MAX_ALBUM_ENRICH }, res);
+      chrome.storage.sync.get({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment: true, maxMetaFetches: DEFAULT_MAX_META_FETCHES, maxAlbumEnrich: DEFAULT_MAX_ALBUM_ENRICH, lastBoundaryEpochSec: 0 }, res);
     } else {
-      res({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment: true, maxMetaFetches: DEFAULT_MAX_META_FETCHES, maxAlbumEnrich: DEFAULT_MAX_ALBUM_ENRICH });
+      res({ recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES, enableAlbumEnrichment: true, maxMetaFetches: DEFAULT_MAX_META_FETCHES, maxAlbumEnrich: DEFAULT_MAX_ALBUM_ENRICH, lastBoundaryEpochSec: 0 });
     }
   });
   // Determine oldest allowed timestamp before scrolling so auto-scroll can stop early
   let nowSec = Date.now()/1000;
-  const oldestAllowed = nowSec - recencyWindowMinutes * 60;
+  let oldestAllowed = nowSec - recencyWindowMinutes * 60;
+  if (lastBoundaryEpochSec && Number.isFinite(lastBoundaryEpochSec)) {
+    const boundaryWithSlop = Number(lastBoundaryEpochSec) - BOUNDARY_SCROLL_SLOP_MINUTES * 60;
+    oldestAllowed = Math.max(oldestAllowed, boundaryWithSlop);
+  }
   scanCancelled = false;
   const scrollStats = await autoScrollToLoadAllCards({ maxScrolls: DEFAULT_MAX_SCROLLS, scrollDelay: DEFAULT_SCROLL_DELAY, debug, oldestAllowedSec: oldestAllowed });
   if (scanCancelled) {

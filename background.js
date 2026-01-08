@@ -739,20 +739,24 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const incoming = msg.items || [];
         console.log('[Scrobble] Received SCROBBLE_BATCH:', incoming.length, 'items:', incoming);
         // Fetch recentLimit, dedupeMinutes, recencyWindowMinutes from storage
-        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, recencyStartEpochSec, recencyEndEpochSec, allowUpgradeMissingAlbum = false, aggressiveAlbumLookup = false } = await new Promise(r => chrome.storage.sync.get({
+        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, recencyStartEpochSec, recencyEndEpochSec, allowUpgradeMissingAlbum = false, aggressiveAlbumLookup = false, lastBoundaryEpochSec = 0, lastFetchedRecentEpochSec = 0, lastPushedEpochSec = 0 } = await new Promise(r => chrome.storage.sync.get({
           dedupeMinutes: DEDUPE_WINDOW_MINUTES,
           recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES,
           recencyStartEpochSec: undefined,
           recencyEndEpochSec: undefined,
           allowUpgradeMissingAlbum: false,
           aggressiveAlbumLookup: false,
+          lastBoundaryEpochSec: 0,
+          lastFetchedRecentEpochSec: 0,
+          lastPushedEpochSec: 0,
         }, r));
         // Derive recent fetch size based on recency window (tracks/hour heuristic with buffer)
         const TRACKS_PER_HOUR = 15; // conservative estimate
         const BUFFER = 1.3; // 30% headroom
         // Determine effective time window
         const nowSec = Math.floor(Date.now()/1000);
-        const rangeStartSec = Number.isFinite(recencyStartEpochSec) ? recencyStartEpochSec : (nowSec - recencyWindowMinutes * 60);
+        const existingBoundary = Math.max(Number(lastBoundaryEpochSec)||0, Number(lastFetchedRecentEpochSec)||0, Number(lastPushedEpochSec)||0);
+        const rangeStartSec = Number.isFinite(recencyStartEpochSec) ? recencyStartEpochSec : (existingBoundary || (nowSec - recencyWindowMinutes * 60));
         const rangeEndSec = Number.isFinite(recencyEndEpochSec) ? recencyEndEpochSec : nowSec;
         const effectiveDedupWindowMinutes = ((rangeEndSec - rangeStartSec) / 60) + DEDUPE_ADDITIONAL_LOOKBACK_MINUTES;
         const computedRecentLimit = Math.min(1000, Math.max(50, Math.round((effectiveDedupWindowMinutes/60) * TRACKS_PER_HOUR * BUFFER)));
@@ -760,6 +764,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             const sinceEpochSec = rangeStartSec - DEDUPE_ADDITIONAL_LOOKBACK_MINUTES * 60;
           const recent = await fetchRecent(computedRecentLimit, sinceEpochSec);
           console.log('[Scrobble] Fetched recent scrobbles:', recent.length, { usedLimit: computedRecentLimit, rangeStartSec, rangeEndSec, dedupeAdditionalLookbackMinutes: DEDUPE_ADDITIONAL_LOOKBACK_MINUTES, effectiveDedupWindowMinutes });
+        // Update last fetched recent boundary
+        try {
+          const maxRecentTs = recent.length ? Math.max(...recent.map(r => r.timestamp || 0)) : 0;
+          if (maxRecentTs) {
+            const newBoundary = Math.max(existingBoundary || 0, maxRecentTs);
+            await new Promise(res => chrome.storage.sync.set({ lastFetchedRecentEpochSec: maxRecentTs, lastBoundaryEpochSec: newBoundary }, res));
+          }
+        } catch(e){ /* ignore */ }
         const idx = recent.reduce((m, r) => {
           const { artist, title } = sanitizeTrackInfo(r);
           const k = `${artist}|${title}`;
@@ -869,6 +881,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           allResults.push(result);
           console.log(`[Scrobble] POST result for chunk ${i/chunkSize+1}:`, result);
         }
+        // Update last pushed boundary
+        try {
+          const maxPostedTs = toPost.length ? Math.max(...toPost.map(r => r.timestamp || 0)) : 0;
+          if (maxPostedTs) {
+            const newBoundary = Math.max(existingBoundary || 0, maxPostedTs);
+            await new Promise(res => chrome.storage.sync.set({ lastPushedEpochSec: maxPostedTs, lastBoundaryEpochSec: newBoundary }, res));
+          }
+        } catch(e){ /* ignore */ }
         sendResponse({ ok: true, msg: `Scrobbled ${toPost.length} plays in ${Math.ceil(toPost.length/chunkSize)} batches.`, results: allResults });
       } catch (e) {
         console.error('[Scrobble] ERROR:', e);
@@ -892,6 +912,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           allResults.push(result);
           console.log(`[Scrobble] PUSH_PREVIEW result for chunk ${i/chunkSize+1}:`, result);
         }
+        // Update last pushed boundary from preview
+        try {
+          const maxPostedTs = items.length ? Math.max(...items.map(r => r.timestamp || 0)) : 0;
+          if (maxPostedTs) {
+            const prev = await new Promise(r => chrome.storage.sync.get({ lastBoundaryEpochSec: 0 }, r));
+            const newBoundary = Math.max(Number(prev.lastBoundaryEpochSec)||0, maxPostedTs);
+            await new Promise(res => chrome.storage.sync.set({ lastPushedEpochSec: maxPostedTs, lastBoundaryEpochSec: newBoundary }, res));
+          }
+        } catch(e){ /* ignore */ }
         // Clear preview after successful push
         await new Promise(r => chrome.storage.local.remove(['lastPreviewBatch'], r));
         sendResponse({ ok: true, msg: `Pushed ${items.length} plays from preview in ${Math.ceil(items.length/chunkSize)} batches.`, results: allResults });
