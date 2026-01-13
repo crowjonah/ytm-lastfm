@@ -26,6 +26,7 @@ const progressText = document.getElementById('progressText');
 let progressStartTs = 0;
 let etaWindow = [];
 const openPreviewTabBtn = document.getElementById('openPreviewTab');
+const recoverBtn = document.getElementById('recoverLastScrape');
 let scanning = false;
 let currentTabId = null;
 
@@ -273,6 +274,56 @@ pushPreviewBtn?.addEventListener('click', async () => {
 openPreviewTabBtn?.addEventListener('click', async () => {
   const url = chrome.runtime.getURL('preview.html');
   chrome.tabs.create({ url });
+});
+
+// Recover last scraped items into a fresh preview
+recoverBtn?.addEventListener('click', async () => {
+  recoverBtn.disabled = true;
+  resultEl.textContent = 'Recovering last scrape…';
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'SCROBBLE_LAST_SCRAPE', debug: true, forceDryRun: !!els.dryRun?.checked });
+    resultEl.textContent = res?.msg || 'Recovered.';
+    const preview = res?.preview || [];
+    if (Array.isArray(preview) && preview.length) {
+      previewBlock.style.display = '';
+      previewList.innerHTML = '';
+      preview.slice(0, 100).forEach(it => {
+        const li = document.createElement('li');
+        const ts = Number(it.timestamp)||0;
+        const d = new Date(ts*1000);
+        const y = d.getUTCFullYear();
+        const m = String(d.getUTCMonth()+1).padStart(2,'0');
+        const dd = String(d.getUTCDate()).padStart(2,'0');
+        const dayStr = `${y}-${m}-${dd}`;
+        li.textContent = `${it.artist} — ${it.title}${it.album ? ' ['+it.album+']' : ''}`;
+        const links = document.createElement('div');
+        links.style.fontSize = '.9em';
+        links.style.color = '#555';
+        (async ()=>{
+          const { lfmSession } = await getSync(['lfmSession']);
+          const user = lfmSession?.name;
+          if (user) {
+            const libUrl = `https://www.last.fm/user/${encodeURIComponent(user)}/library?from=${dayStr}&to=${dayStr}`;
+            const a = document.createElement('a');
+            a.href = libUrl; a.textContent = 'Open library day'; a.target = '_blank'; a.rel = 'noopener noreferrer';
+            links.appendChild(document.createTextNode(' — ')); links.appendChild(a);
+          }
+          const trackUrl = `https://www.last.fm/search/tracks?q=${encodeURIComponent(`${it.artist} ${it.title}`)}`;
+          const a2 = document.createElement('a'); a2.href = trackUrl; a2.textContent = 'Search track'; a2.target = '_blank'; a2.rel = 'noopener noreferrer';
+          links.appendChild(document.createTextNode(' · ')); links.appendChild(a2);
+        })();
+        const status = document.createElement('div'); status.style.fontSize = '.85em'; status.style.color = '#b33';
+        if (it._upgradeCandidate) status.textContent = 'Upgrade candidate (existing scrobble lacks album)';
+        li.appendChild(status);
+        li.appendChild(links);
+        previewList.appendChild(li);
+      });
+    }
+  } catch (e) {
+    resultEl.textContent = 'Recovery failed.';
+  } finally {
+    recoverBtn.disabled = false;
+  }
 });
 
 // init

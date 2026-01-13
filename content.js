@@ -386,6 +386,10 @@ async function parsePage(onlyVisible = true, debug = true) {
     'scrollStats:', scrollStats);
   if (debug && skippedSamples.length) console.debug('[YT Activity] Skipped sample details:', skippedSamples);
   emitProgress({ phase: 'done', itemsCount: items.length });
+  // Persist the last scrape items so the popup can recover if it was closed mid-run
+  try {
+    await new Promise(r => chrome.storage.local.set({ lastScrapeItems: { items, createdAt: Date.now() } }, r));
+  } catch(e) { /* ignore */ }
   return items;
 }
 

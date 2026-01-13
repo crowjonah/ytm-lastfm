@@ -929,6 +929,95 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: false, msg: String(e?.message || e) });
       }
     }
+    // Recover and preview the last scraped items (if popup closed mid-run)
+    if (msg.type === 'SCROBBLE_LAST_SCRAPE') {
+      try {
+        const { lastScrapeItems } = await new Promise(r => chrome.storage.local.get(['lastScrapeItems'], r));
+        const items = lastScrapeItems?.items || [];
+        if (!Array.isArray(items) || !items.length) {
+          sendResponse({ ok: false, msg: 'No stored scrape found. Run a scan first.' });
+          return;
+        }
+        // Reuse SCROBBLE_BATCH pipeline with the recovered items, defaulting to a dry-run
+        const recoveredMsg = { type: 'SCROBBLE_BATCH', items, debug: !!msg.debug, forceDryRun: msg.forceDryRun !== false };
+        // Inline invoke by setting msg to recoveredMsg context
+        const incoming = recoveredMsg.items || [];
+        console.log('[Recover] Using last scraped items:', incoming.length);
+        const { dedupeMinutes = DEDUPE_WINDOW_MINUTES, recencyWindowMinutes = DEFAULT_RECENCY_WINDOW_MINUTES, recencyStartEpochSec, recencyEndEpochSec, allowUpgradeMissingAlbum = false, aggressiveAlbumLookup = false, lastBoundaryEpochSec = 0, lastFetchedRecentEpochSec = 0, lastPushedEpochSec = 0 } = await new Promise(r => chrome.storage.sync.get({
+          dedupeMinutes: DEDUPE_WINDOW_MINUTES,
+          recencyWindowMinutes: DEFAULT_RECENCY_WINDOW_MINUTES,
+          recencyStartEpochSec: undefined,
+          recencyEndEpochSec: undefined,
+          allowUpgradeMissingAlbum: false,
+          aggressiveAlbumLookup: false,
+          lastBoundaryEpochSec: 0,
+          lastFetchedRecentEpochSec: 0,
+          lastPushedEpochSec: 0,
+        }, r));
+        const TRACKS_PER_HOUR = 15; const BUFFER = 1.3;
+        const nowSec = Math.floor(Date.now()/1000);
+        const existingBoundary = Math.max(Number(lastBoundaryEpochSec)||0, Number(lastFetchedRecentEpochSec)||0, Number(lastPushedEpochSec)||0);
+        const rangeStartSec = Number.isFinite(recencyStartEpochSec) ? recencyStartEpochSec : (existingBoundary || (nowSec - recencyWindowMinutes * 60));
+        const rangeEndSec = Number.isFinite(recencyEndEpochSec) ? recencyEndEpochSec : nowSec;
+        const effectiveDedupWindowMinutes = ((rangeEndSec - rangeStartSec) / 60) + DEDUPE_ADDITIONAL_LOOKBACK_MINUTES;
+        const computedRecentLimit = Math.min(1000, Math.max(50, Math.round((effectiveDedupWindowMinutes/60) * TRACKS_PER_HOUR * BUFFER)));
+        const sinceEpochSec = rangeStartSec - DEDUPE_ADDITIONAL_LOOKBACK_MINUTES * 60;
+        const recent = await fetchRecent(computedRecentLimit, sinceEpochSec);
+        console.log('[Recover] Fetched recent for dedupe:', recent.length);
+        try {
+          const maxRecentTs = recent.length ? Math.max(...recent.map(r => r.timestamp || 0)) : 0;
+          if (maxRecentTs) {
+            const newBoundary = Math.max(existingBoundary || 0, maxRecentTs);
+            await new Promise(res => chrome.storage.sync.set({ lastFetchedRecentEpochSec: maxRecentTs, lastBoundaryEpochSec: newBoundary }, res));
+          }
+        } catch(e){}
+        const idx = recent.reduce((m, r) => {
+          const { artist, title } = sanitizeTrackInfo(r);
+          const k = `${artist}|${title}`;
+          (m[k] ||= []).push({ ts: r.timestamp, album: r.album || '' });
+          return m;
+        }, {});
+        const windowSec = dedupeMinutes * 60;
+        const toPostTagged = [];
+        const toPostBase = incoming.filter(it => {
+          const normIt = sanitizeTrackInfo(it);
+          if (!(it.timestamp >= rangeStartSec && it.timestamp <= rangeEndSec)) return false;
+          let found = false; let upgradeCandidate = false;
+          for (const [k, timestamps] of Object.entries(idx)) {
+            const [recentArtist, recentTitle] = k.split('|');
+            if (fuzzyMatch(normIt.artist, recentArtist) && fuzzyMatch(normIt.title, recentTitle)) {
+              for (const rec of timestamps) {
+                if (Math.abs(rec.ts - it.timestamp) <= windowSec) {
+                  found = true;
+                  if (!rec.album && it.album) upgradeCandidate = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (!found) { toPostTagged.push({ ...it, _upgradeCandidate: false }); return true; }
+          if (found && upgradeCandidate && allowUpgradeMissingAlbum) { toPostTagged.push({ ...it, _upgradeCandidate: true }); return true; }
+          return false;
+        });
+        const aggressive = !!aggressiveAlbumLookup;
+        const perLookupMs = aggressive ? 3500 : 2000;
+        const maxLookups = Math.max(1, toPostBase.length);
+        const minOverall = aggressive ? 15000 : 6000;
+        const capOverall = aggressive ? 60000 : 30000;
+        const overallMs = Math.min(capOverall, Math.max(minOverall, Math.round(perLookupMs * maxLookups * 1.2)));
+        const toPost = (await enrichAlbumsViaLastFM(toPostBase, maxLookups, perLookupMs, overallMs, { aggressive })).map(en => {
+          const tag = toPostTagged.find(t => t.timestamp === en.timestamp && sanitizeTrackInfo(t).artist === sanitizeTrackInfo(en).artist && sanitizeTrackInfo(t).title === sanitizeTrackInfo(en).title);
+          return tag ? { ...en, _upgradeCandidate: !!tag._upgradeCandidate } : { ...en };
+        });
+        // Always persist preview on recover
+        await new Promise(r => chrome.storage.local.set({ lastPreviewBatch: { items: toPost, createdAt: Date.now() } }, r));
+        sendResponse({ ok: true, msg: `Recovered preview: ${toPost.length} plays.`, preview: toPost });
+        return;
+      } catch(e) {
+        console.error('[Recover] ERROR:', e);
+        sendResponse({ ok: false, msg: String(e?.message || e) });
+      }
+    }
   })();
   return true;
 });
