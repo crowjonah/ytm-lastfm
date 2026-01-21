@@ -187,7 +187,7 @@ function recencyMinutes(value, unit){
   }
 }
 
-// Load existing rules into popup controls
+// Load existing rules into popup controls and show scan boundary status
 async function loadRules(){
   const {
     dryRun = true,
@@ -198,8 +198,10 @@ async function loadRules(){
     recencyStartEpochSec,
     recencyEndEpochSec,
     allowUpgradeMissingAlbum = false,
-    aggressiveAlbumLookup = false
-  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit','recencyStartEpochSec','recencyEndEpochSec','allowUpgradeMissingAlbum','aggressiveAlbumLookup']);
+    aggressiveAlbumLookup = false,
+    lastBoundaryEpochSec = 0,
+    lastPushedEpochSec = 0
+  } = await getSync(['dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit','recencyStartEpochSec','recencyEndEpochSec','allowUpgradeMissingAlbum','aggressiveAlbumLookup','lastBoundaryEpochSec','lastPushedEpochSec']);
   let recencyValue = storedRecencyValue;
   let recencyUnit = storedRecencyUnit;
   if ((recencyValue == null || recencyUnit == null) && recencyWindowMinutes) {
@@ -223,6 +225,20 @@ async function loadRules(){
   if (recencyEndEpochSec) {
     const d = new Date(recencyEndEpochSec * 1000);
     els.recencyEnd.value = new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  }
+  // Show scan boundary status if using most recent pushed run
+  const statusDiv = document.getElementById('scanBoundaryStatus');
+  if (statusDiv) {
+    // Only show if no explicit start/end is set
+    if (!recencyStartEpochSec && !recencyEndEpochSec && lastPushedEpochSec) {
+      const dt = new Date(lastPushedEpochSec * 1000);
+      const local = dt.toLocaleString();
+      statusDiv.textContent = `Scanning since last successful push: ${local}`;
+      statusDiv.style.display = '';
+    } else {
+      statusDiv.textContent = '';
+      statusDiv.style.display = 'none';
+    }
   }
 }
 
