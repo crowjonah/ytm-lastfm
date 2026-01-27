@@ -189,6 +189,11 @@ function recencyMinutes(value, unit){
 
 // Load existing rules into popup controls and show scan boundary status
 async function loadRules(){
+  // Defensive: clear any legacy localStorage keys for recencyStart/End
+  try {
+    localStorage.removeItem('recencyStartEpochSec');
+    localStorage.removeItem('recencyEndEpochSec');
+  } catch (e) {}
   const {
     dryRun = true,
     dedupeMinutes = 10,
@@ -218,19 +223,27 @@ async function loadRules(){
   els.allowUpgradeMissingAlbum.checked = !!allowUpgradeMissingAlbum;
   els.aggressiveAlbumLookup.checked = !!aggressiveAlbumLookup;
   // Load start/end if present
-  if (recencyStartEpochSec) {
+  // Only populate the fields if the values are valid and not undefined/null/empty
+  // Only populate the fields if the values are valid, finite, and positive, and not a string 'undefined' or null
+  if (recencyStartEpochSec !== undefined && recencyStartEpochSec !== null && recencyStartEpochSec !== 'undefined' && Number.isFinite(recencyStartEpochSec) && recencyStartEpochSec > 0) {
     const d = new Date(recencyStartEpochSec * 1000);
     els.recencyStart.value = new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  } else {
+    els.recencyStart.value = '';
   }
-  if (recencyEndEpochSec) {
+  if (recencyEndEpochSec !== undefined && recencyEndEpochSec !== null && recencyEndEpochSec !== 'undefined' && Number.isFinite(recencyEndEpochSec) && recencyEndEpochSec > 0) {
     const d = new Date(recencyEndEpochSec * 1000);
     els.recencyEnd.value = new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  } else {
+    els.recencyEnd.value = '';
   }
   // Show scan boundary status if using most recent pushed run
   const statusDiv = document.getElementById('scanBoundaryStatus');
   if (statusDiv) {
-    // Only show if no explicit start/end is set
-    if (!recencyStartEpochSec && !recencyEndEpochSec && lastPushedEpochSec) {
+    // Only show if no explicit start/end is set (fields are empty)
+    const startEmpty = !els.recencyStart.value;
+    const endEmpty = !els.recencyEnd.value;
+    if (startEmpty && endEmpty && lastPushedEpochSec) {
       const dt = new Date(lastPushedEpochSec * 1000);
       const local = dt.toLocaleString();
       statusDiv.textContent = `Scanning since last successful push: ${local}`;
@@ -247,27 +260,36 @@ els.saveRules?.addEventListener('click', async () => {
   const rv = Number(els.recencyValue?.value || 0);
   const ru = els.recencyUnit?.value || 'days';
   const minutes = recencyMinutes(rv, ru);
-  await setSync({
+  // Only save start/end if the fields are non-empty and valid, otherwise REMOVE them from storage
+  const recencyStartEpochSec = (() => {
+    const v = els.recencyStart?.value;
+    if (!v || v.trim() === '') return undefined;
+    const dt = new Date(v);
+    if (isNaN(dt.getTime())) return undefined;
+    return Math.floor(dt.getTime()/1000);
+  })();
+  const recencyEndEpochSec = (() => {
+    const v = els.recencyEnd?.value;
+    if (!v || v.trim() === '') return undefined;
+    const dt = new Date(v);
+    if (isNaN(dt.getTime())) return undefined;
+    return Math.floor(dt.getTime()/1000);
+  })();
+  const saveObj = {
     dryRun:        !!els.dryRun?.checked,
     dedupeMinutes: Number(els.dedupeMinutes?.value || 10),
     recencyWindowMinutes: minutes,
     recencyValue: rv,
     recencyUnit: ru,
-    recencyStartEpochSec: (function(){
-      const v = els.recencyStart?.value;
-      if (!v) return undefined;
-      const dt = new Date(v);
-      return Math.floor(dt.getTime()/1000);
-    })(),
-    recencyEndEpochSec: (function(){
-      const v = els.recencyEnd?.value;
-      if (!v) return undefined;
-      const dt = new Date(v);
-      return Math.floor(dt.getTime()/1000);
-    })(),
     allowUpgradeMissingAlbum: !!els.allowUpgradeMissingAlbum?.checked,
     aggressiveAlbumLookup: !!els.aggressiveAlbumLookup?.checked,
-  });
+  };
+  // Remove start/end from storage if not set, to avoid stale values
+  if (recencyStartEpochSec !== undefined) saveObj.recencyStartEpochSec = recencyStartEpochSec;
+  else chrome.storage.sync.remove('recencyStartEpochSec');
+  if (recencyEndEpochSec !== undefined) saveObj.recencyEndEpochSec = recencyEndEpochSec;
+  else chrome.storage.sync.remove('recencyEndEpochSec');
+  await setSync(saveObj);
   if (els.rulesSaved) {
     els.rulesSaved.textContent = 'Saved ✓';
     setTimeout(() => (els.rulesSaved.textContent = ''), 1200);
