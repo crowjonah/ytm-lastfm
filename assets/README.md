@@ -23,3 +23,21 @@ Without ImageMagick the script falls back to `sips` and won’t trim or pad; con
 installing ImageMagick for best results.
 
 Outputs go to `assets/icons/` and are already referenced in `manifest.json`.
+
+## Banner (1280×640)
+
+You can also generate a store/README banner centered on a transparent canvas:
+
+```
+# Auto-detect edge background, trim, and center with 6% padding
+./scripts/gen-icons.sh assets/logo.png --edge-bg --fuzz 8 --pad 6 --banner
+
+# Icons only
+./scripts/gen-icons.sh assets/logo.png --pad 6
+
+# Banner only
+./scripts/gen-icons.sh assets/logo.png --edge-bg --fuzz 8 --pad 6 --banner-only
+```
+
+The banner is written to `assets/icons/banner-1280x640.png`.
+Requires ImageMagick for best results.
