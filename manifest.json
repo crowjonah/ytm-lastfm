@@ -3,7 +3,8 @@
   "name": "YT Music Activity → Last.fm",
   "version": "0.2.0",
   "description": "Scrape YouTube Music plays from Google Activity and scrobble to Last.fm.",
-  "permissions": ["storage", "scripting", "activeTab"],
+  "homepage_url": "https://github.com/crowjonah/ytm-lastfm",
+	"permissions": ["storage", "scripting", "activeTab"],
   "host_permissions": [
     "https://myactivity.google.com/*",
     "https://www.last.fm/*",

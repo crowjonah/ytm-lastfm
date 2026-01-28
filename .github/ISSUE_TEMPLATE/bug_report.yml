@@ -1,0 +1,38 @@
+name: Bug report
+description: Create a report to help us improve
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Also tell us what you expected to happen.
+      placeholder: Tell us what you see!
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: Example URL
+      description: A YouTube or YouTube Music URL that reproduces the issue
+      placeholder: https://www.youtube.com/watch?v=...
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1. Go to ...
+        2. Click on ...
+        3. See error
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Copy/paste from the background page console if possible
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Browser (Chrome version) and OS
+      placeholder: Chrome 121 on macOS 14
