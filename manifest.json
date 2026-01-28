@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YT Music Activity → Last.fm",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Scrape YouTube Music plays from Google Activity and scrobble to Last.fm.",
   "homepage_url": "https://github.com/crowjonah/ytm-lastfm",
 	"permissions": ["storage", "scripting", "activeTab"],
@@ -14,7 +14,17 @@
   ],
   "action": {
     "default_title": "Scrobble this page",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "assets/icons/icon-16.png",
+      "32": "assets/icons/icon-32.png"
+    }
+  },
+  "icons": {
+    "16": "assets/icons/icon-16.png",
+    "32": "assets/icons/icon-32.png",
+    "48": "assets/icons/icon-48.png",
+    "128": "assets/icons/icon-128.png"
   },
   "options_ui": {
 		"page": "options.html",

@@ -1,3 +1,7 @@
+<p align="center">
+	<img src="assets/icons/icon-512.png" alt="ytm-lastfm logo" width="180" />
+</p>
+
 # ytm-lastfm — YouTube/YouTube Music → Last.fm scrobbler
 
 A lightweight Chrome/Chromium extension that scans your YouTube and YouTube Music history, deduplicates intelligently, enriches tracks with albums via Last.fm, and scrobbles the results to your Last.fm account.
