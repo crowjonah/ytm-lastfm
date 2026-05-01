@@ -18,8 +18,9 @@
     const wrap = document.createElement('div');
     wrap.className = 'note';
     (async ()=>{
-      const { lfmSession } = await new Promise(res => chrome.storage.sync.get(['lfmSession'], res));
-      const user = lfmSession?.name;
+      const local = await new Promise(res => chrome.storage.local.get(['lfmSession'], res));
+      const sync = await new Promise(res => chrome.storage.sync.get(['lfmSession'], res));
+      const user = (local?.lfmSession || sync?.lfmSession || null)?.name;
       const dayStr = fmtDay(it.timestamp);
       if (user) {
         const libUrl = `https://www.last.fm/user/${encodeURIComponent(user)}/library?from=${dayStr}&to=${dayStr}`;

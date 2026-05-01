@@ -19,6 +19,8 @@ const els = {
 // --- tiny helpers to use storage with promises (works in all MV3 builds) ---
 const getSync = (keys) => new Promise(res => chrome.storage.sync.get(keys, res));
 const setSync = (obj)  => new Promise(res => chrome.storage.sync.set(obj, res));
+const getLocal = (keys) => new Promise(res => chrome.storage.local.get(keys, res));
+const setLocal = (obj)  => new Promise(res => chrome.storage.local.set(obj, res));
 
 function recencyMinutes(value, unit){
   value = Number(value)||0;
@@ -33,17 +35,34 @@ function recencyMinutes(value, unit){
 
 // --- load UI from storage on open ---
 async function loadAll() {
+  const [sync, local] = await Promise.all([
+    getSync([
+      'apiKey','apiSecret','lfmSession',
+      'dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit'
+    ]),
+    getLocal(['apiSecret','lfmSession'])
+  ]);
+
+  let apiKey = sync.apiKey || '';
+  let apiSecret = local.apiSecret || sync.apiSecret || '';
+  let lfmSession = local.lfmSession || sync.lfmSession || null;
+
+  if (!local.apiSecret && sync.apiSecret) {
+    await setLocal({ apiSecret: sync.apiSecret });
+    chrome.storage.sync.remove('apiSecret');
+  }
+  if (!local.lfmSession && sync.lfmSession) {
+    await setLocal({ lfmSession: sync.lfmSession });
+    chrome.storage.sync.remove('lfmSession');
+  }
+
   const {
-    apiKey = '', apiSecret = '', lfmSession,
     dryRun = true,
     dedupeMinutes = 10,
-    recencyWindowMinutes = 14*1440, // legacy / fallback total minutes
+    recencyWindowMinutes = 14*1440,
     recencyValue: storedRecencyValue,
     recencyUnit: storedRecencyUnit
-  } = await getSync([
-    'apiKey','apiSecret','lfmSession',
-    'dryRun','dedupeMinutes','recencyWindowMinutes','recencyValue','recencyUnit'
-  ]);
+  } = sync;
 
   // Derive display value/unit. If new granular fields missing (first upgrade), infer from minutes.
   let recencyValue = storedRecencyValue;
@@ -80,8 +99,11 @@ async function loadAll() {
 saveCredsBtn?.addEventListener('click', async () => {
   await setSync({
     apiKey: apiKeyEl.value.trim(),
+  });
+  await setLocal({
     apiSecret: apiSecretEl.value.trim(),
   });
+  chrome.storage.sync.remove('apiSecret');
   statusEl.textContent = 'Saved.';
 });
 
@@ -105,7 +127,12 @@ els.saveRules?.addEventListener('click', async () => {
 
 // --- Last.fm connect flow ---
 connectBtn?.addEventListener('click', async () => {
-  const { apiKey, apiSecret } = await getSync(['apiKey','apiSecret']);
+  const [sync, local] = await Promise.all([
+    getSync(['apiKey','apiSecret']),
+    getLocal(['apiSecret'])
+  ]);
+  const apiKey = sync.apiKey || '';
+  const apiSecret = local.apiSecret || sync.apiSecret || '';
   if (!apiKey || !apiSecret) return alert('Save API key/secret first.');
 
   // 1) get token
@@ -126,7 +153,8 @@ connectBtn?.addEventListener('click', async () => {
     const r = await fetch(url);
     const j = await r.json();
     if (j.session?.key) {
-      await setSync({ lfmSession: j.session });
+      await setLocal({ lfmSession: j.session });
+      chrome.storage.sync.remove('lfmSession');
       statusEl.textContent = `Connected as ${j.session.name}`;
       alert('Last.fm connected!');
     } else {

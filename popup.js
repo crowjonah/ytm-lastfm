@@ -62,10 +62,11 @@ scanBtn.onclick = async () => {
   }
 
   let scraped;
+  const debugLogging = await getDebugFlag();
   try {
     scraped = await chrome.tabs.sendMessage(tab.id, {
       type: 'SCRAPE',
-      debug: true,
+      debug: debugLogging,
       ensureFilter: true,
     });
   } catch (e) {
@@ -90,7 +91,7 @@ scanBtn.onclick = async () => {
   const res = await chrome.runtime.sendMessage({
     type: 'SCROBBLE_BATCH',
     items,
-    debug: true,
+    debug: debugLogging,
     forceDryRun: !!els.dryRun?.checked
   });
 
@@ -115,7 +116,7 @@ scanBtn.onclick = async () => {
       links.style.fontSize = '.9em';
       links.style.color = '#555';
       (async ()=>{
-        const { lfmSession } = await getSync(['lfmSession']);
+        const lfmSession = await getSession();
         const user = lfmSession?.name;
         if (user) {
           const libUrl = `https://www.last.fm/user/${encodeURIComponent(user)}/library?from=${dayStr}&to=${dayStr}`;
@@ -175,6 +176,25 @@ cancelBtn.onclick = async () => {
 // --- storage helpers ---
 const getSync = (keys) => new Promise(res => chrome.storage.sync.get(keys, res));
 const setSync = (obj)  => new Promise(res => chrome.storage.sync.set(obj, res));
+const getLocal = (keys) => new Promise(res => chrome.storage.local.get(keys, res));
+
+function clampNumber(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+async function getDebugFlag() {
+  const { debugLogging = false } = await getSync(['debugLogging']);
+  return !!debugLogging;
+}
+
+async function getSession() {
+  const local = await getLocal(['lfmSession']);
+  if (local?.lfmSession) return local.lfmSession;
+  const sync = await getSync(['lfmSession']);
+  return sync?.lfmSession || null;
+}
 
 function recencyMinutes(value, unit){
   value = Number(value)||0;
@@ -217,7 +237,7 @@ async function loadRules(){
   if (recencyValue == null) recencyValue = 14;
   if (!recencyUnit) recencyUnit = 'days';
   els.dryRun.checked = !!dryRun;
-  els.dedupeMinutes.value = dedupeMinutes;
+  els.dedupeMinutes.value = clampNumber(dedupeMinutes, 0, 1440, 10);
   els.recencyValue.value = recencyValue;
   els.recencyUnit.value = recencyUnit;
   els.allowUpgradeMissingAlbum.checked = !!allowUpgradeMissingAlbum;
@@ -257,27 +277,32 @@ async function loadRules(){
 
 // Save rules from popup
 els.saveRules?.addEventListener('click', async () => {
-  const rv = Number(els.recencyValue?.value || 0);
+  const rv = clampNumber(els.recencyValue?.value || 0, 0, 365, 14);
   const ru = els.recencyUnit?.value || 'days';
-  const minutes = recencyMinutes(rv, ru);
+  const minutes = clampNumber(recencyMinutes(rv, ru), 0, 365 * 24 * 60, recencyMinutes(14, 'days'));
   // Only save start/end if the fields are non-empty and valid, otherwise REMOVE them from storage
-  const recencyStartEpochSec = (() => {
+  let recencyStartEpochSec = (() => {
     const v = els.recencyStart?.value;
     if (!v || v.trim() === '') return undefined;
     const dt = new Date(v);
     if (isNaN(dt.getTime())) return undefined;
     return Math.floor(dt.getTime()/1000);
   })();
-  const recencyEndEpochSec = (() => {
+  let recencyEndEpochSec = (() => {
     const v = els.recencyEnd?.value;
     if (!v || v.trim() === '') return undefined;
     const dt = new Date(v);
     if (isNaN(dt.getTime())) return undefined;
     return Math.floor(dt.getTime()/1000);
   })();
+  if (recencyStartEpochSec && recencyEndEpochSec && recencyEndEpochSec < recencyStartEpochSec) {
+    const tmp = recencyStartEpochSec;
+    recencyStartEpochSec = recencyEndEpochSec;
+    recencyEndEpochSec = tmp;
+  }
   const saveObj = {
     dryRun:        !!els.dryRun?.checked,
-    dedupeMinutes: Number(els.dedupeMinutes?.value || 10),
+    dedupeMinutes: clampNumber(els.dedupeMinutes?.value || 10, 0, 1440, 10),
     recencyWindowMinutes: minutes,
     recencyValue: rv,
     recencyUnit: ru,
@@ -319,7 +344,8 @@ recoverBtn?.addEventListener('click', async () => {
   recoverBtn.disabled = true;
   resultEl.textContent = 'Recovering last scrape…';
   try {
-    const res = await chrome.runtime.sendMessage({ type: 'SCROBBLE_LAST_SCRAPE', debug: true, forceDryRun: !!els.dryRun?.checked });
+    const debugLogging = await getDebugFlag();
+    const res = await chrome.runtime.sendMessage({ type: 'SCROBBLE_LAST_SCRAPE', debug: debugLogging, forceDryRun: !!els.dryRun?.checked });
     resultEl.textContent = res?.msg || 'Recovered.';
     const preview = res?.preview || [];
     if (Array.isArray(preview) && preview.length) {
@@ -338,7 +364,7 @@ recoverBtn?.addEventListener('click', async () => {
         links.style.fontSize = '.9em';
         links.style.color = '#555';
         (async ()=>{
-          const { lfmSession } = await getSync(['lfmSession']);
+          const lfmSession = await getSession();
           const user = lfmSession?.name;
           if (user) {
             const libUrl = `https://www.last.fm/user/${encodeURIComponent(user)}/library?from=${dayStr}&to=${dayStr}`;
